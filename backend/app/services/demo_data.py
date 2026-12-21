@@ -43,7 +43,7 @@ def _regime_drift(bar_in_session: int, session_idx: int) -> float:
 
 
 def generate_demo_raw_rows() -> list[dict[str, Any]]:
-    """Deterministic synthetic XAUUSD-like 5m bars across three CME sessions.
+    """Deterministic synthetic XAUUSD-like 5m bars across three Beijing natural days.
 
     This is explicitly demo data (source=demo), not real market data. It is
     shaped to exercise trend, pullback, wedge and range branches of the
@@ -51,11 +51,11 @@ def generate_demo_raw_rows() -> list[dict[str, Any]]:
     """
     rng = random.Random(20261221)
     start_price = 3628.40
-    # (Beijing start time, number of 5m bars) for trading dates 12-17, 12-18, 12-21.
+    # (Beijing date start, number of 5m bars) for Beijing natural days 12-17, 12-18, 12-21.
     sessions = [
-        (datetime(2026, 12, 17, 7, 0, tzinfo=SHANGHAI), 276),
-        (datetime(2026, 12, 18, 7, 0, tzinfo=SHANGHAI), 276),
-        (datetime(2026, 12, 21, 7, 0, tzinfo=SHANGHAI), 157),
+        (datetime(2026, 12, 17, 0, 0, tzinfo=SHANGHAI), 276),
+        (datetime(2026, 12, 18, 0, 0, tzinfo=SHANGHAI), 276),
+        (datetime(2026, 12, 21, 0, 0, tzinfo=SHANGHAI), 157),
     ]
     rows: list[dict[str, Any]] = []
     prev_close = start_price

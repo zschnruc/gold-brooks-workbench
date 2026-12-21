@@ -15,17 +15,18 @@ def test_eastmoney_time_is_beijing():
     assert dt == datetime(2026, 12, 20, 23, 0, tzinfo=timezone.utc)
 
 
-def test_session_date_winter_and_summer_dst():
-    # Sunday 18:00 ET starts Monday's CME session.
-    winter = datetime(2026, 12, 20, 23, 0, tzinfo=timezone.utc)  # 18:00 EST
-    assert session_date_for(winter) == "2026-12-21"
-    summer = datetime(2026, 6, 21, 22, 0, tzinfo=timezone.utc)  # 18:00 EDT
-    assert session_date_for(summer) == "2026-06-22"
-    # Monday 16:55 ET still belongs to Monday; 18:00 ET belongs to Tuesday.
-    before_close = datetime(2026, 12, 21, 21, 55, tzinfo=timezone.utc)
-    after_open = datetime(2026, 12, 21, 23, 0, tzinfo=timezone.utc)
-    assert session_date_for(before_close) == "2026-12-21"
-    assert session_date_for(after_open) == "2026-12-22"
+def test_session_date_uses_beijing_natural_day():
+    # Beijing natural day is 00:00–24:00 Asia/Shanghai (UTC+8).
+    # 2026-12-20 15:59 UTC = 2026-12-20 23:59 Beijing -> 12-20
+    # 2026-12-20 16:00 UTC = 2026-12-21 00:00 Beijing -> 12-21
+    assert session_date_for(datetime(2026, 12, 20, 15, 59, tzinfo=timezone.utc)) == "2026-12-20"
+    assert session_date_for(datetime(2026, 12, 20, 16, 0, tzinfo=timezone.utc)) == "2026-12-21"
+    # No DST change in Beijing time.
+    assert session_date_for(datetime(2026, 6, 21, 15, 59, tzinfo=timezone.utc)) == "2026-06-21"
+    assert session_date_for(datetime(2026, 6, 21, 16, 0, tzinfo=timezone.utc)) == "2026-06-22"
+    # Eastmoney wall time 07:00 Beijing stays on the same Beijing date.
+    bj_morning = parse_eastmoney_time("2026-12-21 07:00")
+    assert session_date_for(bj_morning) == "2026-12-21"
 
 
 def test_bar_completion():

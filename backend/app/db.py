@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -71,15 +70,6 @@ CREATE TABLE IF NOT EXISTS annotations (
     human_touched INTEGER NOT NULL DEFAULT 0,
     data_hash TEXT,
     analyzer_version TEXT,
-    ai_decision TEXT,
-    ai_confidence REAL,
-    ai_rationale TEXT,
-    ai_invalidation TEXT,
-    ai_risk_flags TEXT,
-    ai_model TEXT,
-    ai_status TEXT,
-    ai_error TEXT,
-    ai_reviewed_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     confirmed_at TEXT
@@ -95,18 +85,6 @@ CREATE TABLE IF NOT EXISTS review_events (
     before_json TEXT,
     after_json TEXT,
     created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS ai_jobs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    status TEXT NOT NULL,
-    total INTEGER NOT NULL DEFAULT 0,
-    completed INTEGER NOT NULL DEFAULT 0,
-    failed INTEGER NOT NULL DEFAULT 0,
-    current_annotation_id INTEGER,
-    error_message TEXT,
-    started_at TEXT NOT NULL,
-    finished_at TEXT
 );
 """
 
@@ -136,10 +114,4 @@ def init_db(db_path: Path | str | None = None) -> None:
 def row_to_dict(row: sqlite3.Row | None) -> dict | None:
     if row is None:
         return None
-    d = dict(row)
-    if "ai_risk_flags" in d and isinstance(d["ai_risk_flags"], str):
-        try:
-            d["ai_risk_flags"] = json.loads(d["ai_risk_flags"]) if d["ai_risk_flags"] else []
-        except json.JSONDecodeError:
-            d["ai_risk_flags"] = []
-    return d
+    return dict(row)

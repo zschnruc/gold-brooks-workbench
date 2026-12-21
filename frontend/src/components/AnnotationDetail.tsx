@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Annotation } from "../types";
 import {
-  aiDecisionCN,
   cycleShort,
   directionCN,
   fmtPlainPrice,
@@ -21,18 +20,15 @@ import {
   ChevronRightIcon,
   CloseIcon,
   EditIcon,
-  SparklesIcon,
 } from "./Icons";
 
 interface Props {
   annotation: Annotation;
-  aiConfigured: boolean;
   busy: boolean;
   hasNextPending: boolean;
   onBack: () => void;
   onNextPending: () => void;
   onPatch: (payload: Record<string, unknown>) => Promise<void>;
-  onAiReview: () => Promise<void>;
 }
 
 const SETUP_OPTIONS = [
@@ -71,13 +67,11 @@ function computeTargets(direction: "long" | "short", trigger: number, stop: numb
 
 export default function AnnotationDetail({
   annotation: a,
-  aiConfigured,
   busy,
   hasNextPending,
   onBack,
   onNextPending,
   onPatch,
-  onAiReview,
 }: Props) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<EditState>(() => toEditState(a));
@@ -272,87 +266,10 @@ export default function AnnotationDetail({
             <p>{a.invalidation}</p>
           </section>
 
-          <section className={`ai-card ${a.ai_status === "ok" ? "ai-ok" : a.ai_status === "error" ? "ai-error" : ""}`}>
-            <div className="ai-card-head">
-              <div className="ai-card-title">
-                <SparklesIcon size={15} />
-                <span>AI 辅助点评</span>
-                {a.ai_status === "ok" && a.ai_decision && (
-                  <span className={`ai-verdict ${a.ai_decision}`}>{aiDecisionCN(a.ai_decision)}</span>
-                )}
-              </div>
-              {a.ai_status === "ok" && a.ai_confidence !== null && (
-                <span className="ai-conf">置信度 {(a.ai_confidence * 100).toFixed(0)}%</span>
-              )}
-            </div>
-
-            {a.ai_status === "ok" ? (
-              <>
-                <p className="ai-text">{a.ai_rationale}</p>
-                {a.ai_invalidation && (
-                  <p className="ai-line">
-                    <span>AI 失效条件</span>
-                    {a.ai_invalidation}
-                  </p>
-                )}
-                {a.ai_risk_flags.length > 0 && (
-                  <div className="risk-flags">
-                    {a.ai_risk_flags.map((f, i) => (
-                      <span key={i} className="risk-flag">
-                        {f}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                <div className="ai-foot">
-                  <span>
-                    {a.ai_model || "LLM"} · {fmtShort(a.ai_reviewed_at)}
-                  </span>
-                  {aiConfigured && (
-                    <button className="link-btn" onClick={() => { void onAiReview().catch(() => undefined); }} disabled={busy}>
-                      {busy ? "点评中…" : "重新点评"}
-                    </button>
-                  )}
-                </div>
-              </>
-            ) : a.ai_status === "error" ? (
-              <div className="ai-error-body">
-                <p>上一条 AI 点评失败：{a.ai_error || "未知错误"}</p>
-                {aiConfigured ? (
-                  <button className="btn btn-gold btn-sm" onClick={() => { void onAiReview().catch(() => undefined); }} disabled={busy}>
-                    <SparklesIcon size={13} /> {busy ? "点评中…" : "重试 AI 点评"}
-                  </button>
-                ) : (
-                  <p className="ai-muted">当前未配置 LLM，规则标注和人工审核不受影响。</p>
-                )}
-              </div>
-            ) : (
-              <div className="ai-empty-body">
-                <p>
-                  可选：让大模型只看截至信号 K 线收盘的数据，复核结构与风险，不会改变规则信号或你的审核结论。
-                </p>
-                {aiConfigured ? (
-                  <button className="btn btn-gold btn-sm" onClick={() => { void onAiReview().catch(() => undefined); }} disabled={busy}>
-                    <SparklesIcon size={13} /> {busy ? "点评中…" : "AI 点评这条标注"}
-                  </button>
-                ) : (
-                  <p className="ai-muted">
-                    未配置大模型。在项目根目录 <code>.env</code> 中填写 <code>LLM_BASE_URL</code>、
-                    <code>LLM_API_KEY</code>、<code>LLM_MODEL</code> 后重启后端即可启用。
-                  </p>
-                )}
-              </div>
-            )}
-          </section>
-
           <section className="detail-section">
             <div className="section-head-row">
               <h4>复盘备注</h4>
-              {(noteDraft || "") !== (a.review_note || "") && (
-                <button className="link-btn" onClick={saveNote} disabled={busy || noteSaving}>
-                  {noteSaving ? "保存中…" : "保存备注"}
-                </button>
-              )}
+              <span className="muted-small">记录复盘理解与执行细节</span>
             </div>
             <textarea
               className="note-input"
@@ -361,6 +278,14 @@ export default function AnnotationDetail({
               placeholder="记录你对这笔结构的理解、执行细节或疑问…"
               onChange={(e) => setNoteDraft(e.target.value)}
             />
+            {(noteDraft || "") !== (a.review_note || "") && (
+              <div className="note-save-row">
+                <span className="muted-small">备注有改动</span>
+                <button className="link-btn" onClick={saveNote} disabled={busy || noteSaving}>
+                  {noteSaving ? "保存中…" : "保存备注"}
+                </button>
+              </div>
+            )}
           </section>
 
           <div className="detail-actions">

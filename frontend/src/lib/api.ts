@@ -1,4 +1,4 @@
-import type { AiJob, Annotation, Workbench } from "../types";
+import type { Annotation, Workbench } from "../types";
 
 export class ApiError extends Error {
   code: string;
@@ -64,14 +64,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  aiReview: (id: number) =>
-    request<Annotation>(`/api/annotations/${id}/ai-review`, { method: "POST" }),
-  createAiJob: (payload: Record<string, unknown>) =>
-    request<AiJob>("/api/ai/jobs", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  getAiJob: (id: number) => request<AiJob>(`/api/ai/jobs/${id}`),
 };
 
 export function exportUrl(format: "json" | "csv"): string {

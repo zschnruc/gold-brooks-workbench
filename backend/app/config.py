@@ -28,13 +28,6 @@ def _load_dotenv(path: Path) -> None:
 _load_dotenv(ROOT_DIR / ".env")
 
 
-def _env_bool(name: str, default: bool = False) -> bool:
-    val = os.environ.get(name)
-    if val is None:
-        return default
-    return val.strip().lower() in {"1", "true", "yes", "on"}
-
-
 @dataclass(frozen=True)
 class Settings:
     root_dir: Path
@@ -56,28 +49,6 @@ class Settings:
     target_r: float
     target2_r: float
     timezone_display: str
-    llm_base_url: str
-    llm_api_key: str
-    llm_model: str
-    llm_timeout: float
-    llm_temperature: float
-    llm_max_bars: int
-    llm_enabled: bool
-
-    @property
-    def llm_configured(self) -> bool:
-        return bool(self.llm_enabled and self.llm_base_url and self.llm_api_key and self.llm_model)
-
-    @property
-    def llm_base_url_host(self) -> str:
-        if not self.llm_base_url:
-            return ""
-        try:
-            from urllib.parse import urlparse
-
-            return urlparse(self.llm_base_url).netloc
-        except Exception:
-            return ""
 
 
 def get_settings() -> Settings:
@@ -103,11 +74,4 @@ def get_settings() -> Settings:
         target_r=float(os.environ.get("TARGET_R", "1.0")),
         target2_r=float(os.environ.get("TARGET2_R", "2.0")),
         timezone_display=os.environ.get("DISPLAY_TIMEZONE", "Asia/Shanghai"),
-        llm_base_url=os.environ.get("LLM_BASE_URL", "").rstrip("/"),
-        llm_api_key=os.environ.get("LLM_API_KEY", ""),
-        llm_model=os.environ.get("LLM_MODEL", ""),
-        llm_timeout=float(os.environ.get("LLM_TIMEOUT", "60")),
-        llm_temperature=float(os.environ.get("LLM_TEMPERATURE", "0.1")),
-        llm_max_bars=int(os.environ.get("LLM_MAX_BARS", "60")),
-        llm_enabled=_env_bool("LLM_ENABLED", True),
     )

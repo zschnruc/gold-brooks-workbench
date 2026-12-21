@@ -121,10 +121,7 @@ def _upsert_auto_annotations(conn: sqlite3.Connection, generated: list[dict[str,
                 signal_bar_ts=?, entry_bar_ts=?, entry_trigger=?, entry_price=?,
                 stop_price=?, target_1=?, target_2=?, market_cycle=?,
                 rationale=?, invalidation=?, rule_strength=?, status=?, outcome=?,
-                r_multiple=?, data_hash=?, analyzer_version=?, updated_at=?,
-                ai_decision=NULL, ai_confidence=NULL, ai_rationale=NULL,
-                ai_invalidation=NULL, ai_risk_flags=NULL, ai_model=NULL,
-                ai_status=NULL, ai_error=NULL, ai_reviewed_at=NULL
+                r_multiple=?, data_hash=?, analyzer_version=?, updated_at=?
             WHERE id=?
             """,
             (
@@ -261,7 +258,6 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
                 "wedges": [],
                 "annotations": [],
                 "stats": compute_stats([]),
-                "ai": _ai_status(settings),
                 "config": _public_config(settings),
                 "sessions": [],
             }
@@ -403,7 +399,6 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
             "wedges": wedges_out,
             "annotations": annotations,
             "stats": compute_stats(annotations),
-            "ai": _ai_status(settings),
             "config": _public_config(settings),
             "sessions": session_meta,
         }
@@ -424,22 +419,15 @@ def _public_config(settings: Settings) -> dict[str, Any]:
     }
 
 
-def _ai_status(settings: Settings) -> dict[str, Any]:
-    return {
-        "configured": settings.llm_configured,
-        "model": settings.llm_model or None,
-        "base_url_host": settings.llm_base_url_host or None,
-    }
-
-
 def _public_annotation(d: dict[str, Any]) -> dict[str, Any]:
     d = dict(d)
     d["human_touched"] = bool(d.get("human_touched"))
-    for key in ("entry_trigger", "entry_price", "stop_price", "target_1", "target_2", "r_multiple", "ai_confidence"):
+    for key in ("entry_trigger", "entry_price", "stop_price", "target_1", "target_2", "r_multiple"):
         if d.get(key) is not None:
             d[key] = float(d[key])
-    if d.get("ai_risk_flags") is None:
-        d["ai_risk_flags"] = []
+    # Drop legacy AI columns if an older local SQLite file is still present.
+    for key in [k for k in d if k.startswith("ai_")]:
+        d.pop(key, None)
     return d
 
 
@@ -681,27 +669,3 @@ def list_events(annotation_id: int, settings: Settings | None = None) -> list[di
         conn.close()
 
 
-def update_ai_fields(annotation_id: int, fields: dict[str, Any], settings: Settings) -> dict[str, Any]:
-    conn = get_conn(settings.db_path)
-    try:
-        row = conn.execute("SELECT id FROM annotations WHERE id=?", (annotation_id,)).fetchone()
-        if not row:
-            raise NotFoundError(f"标注 #{annotation_id} 不存在")
-        with conn:
-            conn.execute(
-                """
-                UPDATE annotations SET ai_decision=?, ai_confidence=?, ai_rationale=?,
-                    ai_invalidation=?, ai_risk_flags=?, ai_model=?, ai_status=?,
-                    ai_error=?, ai_reviewed_at=?, updated_at=?
-                WHERE id=?
-                """,
-                (
-                    fields.get("ai_decision"), fields.get("ai_confidence"), fields.get("ai_rationale"),
-                    fields.get("ai_invalidation"), fields.get("ai_risk_flags_json"), fields.get("ai_model"),
-                    fields.get("ai_status"), fields.get("ai_error"), fields.get("ai_reviewed_at"),
-                    _now_iso(), annotation_id,
-                ),
-            )
-        return get_annotation(annotation_id, settings)
-    finally:
-        conn.close()

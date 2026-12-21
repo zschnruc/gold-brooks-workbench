@@ -1,13 +1,14 @@
 # Gold Brooks Workbench
 
-XAUUSD 5 分钟 K 线 + Al Brooks 价格行为标注工作台（v0.2）。
+XAUUSD 5 分钟 K 线 + Al Brooks 价格行为标注工作台（v0.3）。
 
-抓取最近 3 个交易日的现货黄金 5 分钟 K 线，按照 **`pa_analyzer.py` 的 Al Brooks 分析逻辑**识别 H/L 回调入场、楔形反转、摆动点与市场周期，自动补全触发价、止损、T1/T2 目标并模拟触发结果；支持人工确认 / 驳回 / 修改、审计日志、可选的大模型点评、批量 AI 任务，以及 JSON / CSV 导出。
+手动抓取最近 3 个**北京时间自然日**的现货黄金 5 分钟 K 线，按照 **`pa_analyzer.py` 的 Al Brooks 分析逻辑**识别 H/L 回调入场、楔形反转、摆动点与市场周期，自动补全触发价、止损、T1/T2 目标并模拟触发结果；支持人工确认 / 驳回 / 修改 / 手动新增、审计日志、统计与 JSON / CSV 导出。不做大模型点评，也不做实时推送或自动轮询。
 
 ## 核心特性
 
 - **数据源**：东方财富 `secid=122.XAU` 5 分钟 K 线（可配置），带超时重试、本地缓存回退与数据指纹。
-- **交易日口径**：按纽约时间 17:00 切日（墙上时间 +7 小时取日期），界面默认北京时间显示。
+- **交易日口径**：**北京时间自然日**（`Asia/Shanghai` 00:00–24:00），界面显示北京时间。
+- **手动刷新**：工作台顶部与图表操作区都有“刷新数据 / 手动刷新”按钮；只有点击时才重新抓取并重跑规则分析，不自动轮询、不做实时推送。
 - **规则核心**：从 `pa_analyzer.py` 逐行移植，包含：
   - EMA20 背景（等价 `ewm(span=20, adjust=False)`）
   - K 线分类（`body/range ≥ 0.45` 趋势 K、`< 0.25` Doji、其余区间 K）
@@ -17,8 +18,7 @@ XAUUSD 5 分钟 K 线 + Al Brooks 价格行为标注工作台（v0.2）。
   - 市场周期（最近 15 根相对 EMA20 的强弱）
 - **交易计划**：H/L 信号取突破 K 线前一根为信号 K 线，触发价与止损取信号 K 线外侧 0.01；T1 = 1R，T2 = 2R；信号后 3 根内未触发则过期。
 - **触发模拟**：跳空按 `max(trigger, open)` / `min(trigger, open)` 处理；同一根 K 线同时触及止损与目标时按先止损保守处理；持有 24 根或到交易日结束仍未出结果记为持有中。
-- **人工审核**：确认、驳回、修改方向/结构/价格/备注；人工处理过的标注在重新抓取分析时不会被覆盖；所有改动写入审计日志。
-- **AI 辅助（可选）**：OpenAI 兼容 `/chat/completions`，只读取截至信号 K 线收盘的数据（最多 60 根，`bars_after_signal_included=0`），输出严格 JSON；未配置时不影响规则分析与人工审核。
+- **人工审核**：确认、驳回、修改方向/结构/价格/备注；手动新增标注；人工处理过的标注在重新抓取分析时不会被覆盖；所有改动写入审计日志。
 - **导出**：JSON（含数据摘要、配置、统计与标注）与 CSV（UTF-8 BOM）。
 
 ## 技术栈
@@ -30,15 +30,14 @@ XAUUSD 5 分钟 K 线 + Al Brooks 价格行为标注工作台（v0.2）。
 
 ```text
 .
-├── docs/PRD.md                  # 产品需求文档（v0.2）
+├── docs/PRD.md                  # 产品需求文档（v0.3）
 ├── backend/
 │   ├── app/
 │   │   ├── main.py              # FastAPI 入口与 API 路由
 │   │   ├── config.py            # 配置加载（.env）
 │   │   ├── db.py                # SQLite 初始化
 │   │   ├── providers/           # 东方财富数据适配
-│   │   ├── services/            # 规则分析、标注引擎、AI、导出、统计等
-│   │   └── prompts/             # AI 点评提示词
+│   │   └── services/            # 规则分析、标注引擎、统计与导出等
 │   ├── tests/                   # pytest 测试（26 项）
 │   └── requirements.txt
 ├── frontend/
@@ -73,16 +72,7 @@ cd ..
 cp .env.example .env
 ```
 
-不创建 `.env` 也可以运行：默认抓取东方财富 `122.XAU` 的 5 分钟 K 线，AI 点评保持未配置。
-
-如需 AI 点评，在 `.env` 中填写：
-
-```ini
-LLM_ENABLED=true
-LLM_BASE_URL=https://your-openai-compatible-endpoint/v1
-LLM_API_KEY=sk-...
-LLM_MODEL=your-model-name
-```
+不创建 `.env` 也可以运行：默认抓取东方财富 `122.XAU` 的 5 分钟 K 线。本项目不接入大模型，无需任何 API Key。若从 v0.2 升级，建议删除旧的 `data/workbench.sqlite` 后重新加载演示数据或抓取（旧库不会影响新代码运行，但保留旧的 `session_date` 与无用 AI 列）。
 
 ### 3. 启动后端
 
@@ -117,28 +107,30 @@ npm run build
 # 重新访问 http://127.0.0.1:8000
 ```
 
-### 5. 加载数据
+### 5. 加载与刷新数据
 
-- 点击 **抓取数据**：调用东方财富接口抓取最近 3 个交易日并自动分析标注。
+- 首次打开点击 **抓取数据**：请求东方财富接口抓取最近 3 个北京时间自然日并自动分析标注。
+- 已有数据后，点击顶部 **刷新数据** 或图表右上角 **手动刷新**，才会重新抓取最新 K 线并重新分析。
+- 页面不会自动刷新或轮询；5 分钟 K 线不是实时行情。
 - 若当前网络无法访问东方财富接口，页面会提示错误；可点击 **加载演示数据** 体验完整流程。演示数据 `source=demo`，界面会明确标记为合成数据。
 - 首次抓取成功后，后续接口失败会自动回退到本地缓存 `data/cache/`。
 
 ## 数据与规则口径
 
+- **交易日**：按北京时间自然日切分，`session_date = ts 转 Asia/Shanghai 后的日期`。
 - **时区**：东方财富返回的 5 分钟时间为北京时间，入库转换为 UTC；显示默认 `Asia/Shanghai`。
 - **成交量**：现货黄金接口 `volume`/`amount` 恒为 0，分析不依赖成交量。
 - **单根 K 线**：`open`、`close`、`high`、`low` 严格按接口字段顺序 `时间, 开盘, 收盘, 最高, 最低, ...` 解析。
 - **未完成 K 线**：`ts + 5m > now` 的 K 线不参与分析。
-- **缺口**：不插值；区分 `session_break`（休市）与 `intraday_gap`（盘内缺口）。
+- **缺口**：不插值；若相邻 K 线 `session_date` 变化记为 `session_break`，否则记为 `intraday_gap`。
 - **统计口径**：胜率与平均 R 只统计 `status=confirmed` 且已出结果（`outcome in {win, loss}`）的标注，样本量小会给出提示。
-- **AI 点评隔离**：AI 只写 `ai_*` 字段，不改变规则信号、人工状态或触发结果；失败只记录 `ai_status=error`。
 
 ## API 摘要
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/health` | 健康检查、数据状态、AI 配置状态 |
-| POST | `/api/data/fetch` | 抓取东方财富数据并重新分析（body 可传 `days`、`force_refresh`） |
+| GET | `/api/health` | 健康检查、数据状态 |
+| POST | `/api/data/fetch` | 手动刷新：抓取东方财富数据并重新分析（body 可传 `days`、`force_refresh`） |
 | POST | `/api/data/demo` | 生成并加载合成演示数据 |
 | GET | `/api/workbench` | 一次性获取汇总、K 线、摆动点、楔形、标注、统计与配置 |
 | GET | `/api/bars` | K 线列表 |
@@ -147,9 +139,6 @@ npm run build
 | GET | `/api/annotations/{id}` | 单条标注 |
 | PATCH | `/api/annotations/{id}` | 确认 / 驳回 / 修改标注 |
 | GET | `/api/annotations/{id}/events` | 审核审计日志 |
-| POST | `/api/annotations/{id}/ai-review` | 单条 AI 点评（未配置返回 `409 LLM_NOT_CONFIGURED`） |
-| POST | `/api/ai/jobs` | 创建批量 AI 点评任务 |
-| GET | `/api/ai/jobs/{id}` | 查询 AI 任务进度 |
 | GET | `/api/stats` | 复盘统计 |
 | GET | `/api/export?format=json\|csv` | 导出标注与摘要 |
 
@@ -166,12 +155,13 @@ cd frontend && npm run build
 ## 当前限制
 
 - 东方财富接口可能因网络环境、频率限制或接口变更而失败；失败时请使用缓存或演示数据。
-- 规则信号与 AI 点评仅用于学习与复盘，不构成投资建议，不保证任何交易结果。
+- 规则信号仅用于学习与复盘，不构成投资建议，不保证任何交易结果。
 - 当前只适配 5 分钟周期与 `122.XAU`，如需其他品种或周期请修改 `.env` 并确认规则适配。
+- 不包含实时行情推送、自动轮询与大模型点评。
 
 ## 版本管理
 
-- Git 管理代码、PRD、提示词与测试。
+- Git 管理代码、PRD、测试与文档。
 - `.env`、`data/`（SQLite 与行情缓存）、`exports/`、`node_modules/`、`dist/`、`.workbuddy/` 均已在 `.gitignore` 中忽略。
 
 ## 声明

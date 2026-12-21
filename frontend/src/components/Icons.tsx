@@ -23,14 +23,6 @@ export const RefreshIcon = (p: IconProps) => (
   </svg>
 );
 
-export const SparklesIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7L12 3z" />
-    <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z" />
-    <path d="M5 14l.6 1.7L7.3 16l-1.7.6L5 18.3l-.6-1.7L2.7 16l1.7-.3L5 14z" />
-  </svg>
-);
-
 export const DownloadIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M12 3v12" />

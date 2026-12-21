@@ -15,9 +15,7 @@ CSV_COLUMNS = [
     "signal_bar_ts", "signal_bar_beijing", "entry_bar_ts", "entry_bar_beijing",
     "entry_trigger", "entry_price", "stop_price", "target_1", "target_2",
     "status", "outcome", "r_multiple", "market_cycle",
-    "rationale", "invalidation", "review_note",
-    "ai_decision", "ai_confidence", "ai_rationale", "ai_invalidation",
-    "ai_risk_flags", "ai_model", "analyzer_version",
+    "rationale", "invalidation", "review_note", "analyzer_version",
 ]
 
 
@@ -51,7 +49,6 @@ def build_export(settings: Settings | None = None) -> dict[str, Any]:
         "summary": summary,
         "config": wb.get("config", {}),
         "analyzer_version": wb.get("config", {}).get("analyzer_version"),
-        "prompt_version": "brooks_review_v1",
         "stats": wb.get("stats", {}),
         "annotations": annotations,
     }
@@ -74,8 +71,6 @@ def export_csv(settings: Settings | None = None) -> tuple[bytes, str, str]:
         row = dict(a)
         row["signal_bar_beijing"] = _bj(a.get("signal_bar_ts"))
         row["entry_bar_beijing"] = _bj(a.get("entry_bar_ts"))
-        flags = a.get("ai_risk_flags") or []
-        row["ai_risk_flags"] = "；".join(str(x) for x in flags) if isinstance(flags, list) else str(flags)
         writer.writerow({k: ("" if row.get(k) is None else row.get(k)) for k in CSV_COLUMNS})
     body = ("\ufeff" + buf.getvalue()).encode("utf-8")
     return body, _filename(data, "csv"), "text/csv; charset=utf-8"

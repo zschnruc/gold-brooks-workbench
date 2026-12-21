@@ -1,4 +1,4 @@
-import type { AiJob, Annotation } from "../types";
+import type { Annotation } from "../types";
 import {
   directionCN,
   fmtPlainPrice,
@@ -8,17 +8,14 @@ import {
   setupShort,
   statusCN,
 } from "../lib/format";
-import { AlertIcon, BookIcon, ChevronRightIcon, PlusIcon, SparklesIcon } from "./Icons";
+import { AlertIcon, BookIcon, ChevronRightIcon, PlusIcon } from "./Icons";
 
 interface Props {
   annotations: Annotation[];
   totalCount: number;
   pendingCount: number;
-  aiConfigured: boolean;
-  aiJob: AiJob | null;
   filtersActive: boolean;
   onSelect: (id: number) => void;
-  onBatchAi: () => void;
   onResetFilters: () => void;
   onNewAnnotation: () => void;
 }
@@ -37,17 +34,12 @@ export default function QueuePanel({
   annotations,
   totalCount,
   pendingCount,
-  aiConfigured,
-  aiJob,
   filtersActive,
   onSelect,
-  onBatchAi,
   onResetFilters,
   onNewAnnotation,
 }: Props) {
   const sorted = sortAnnotations(annotations);
-  const jobRunning = aiJob && (aiJob.status === "queued" || aiJob.status === "running");
-  const progress = aiJob && aiJob.total > 0 ? Math.round((aiJob.completed / aiJob.total) * 100) : 0;
 
   return (
     <div className="queue-panel">
@@ -66,42 +58,10 @@ export default function QueuePanel({
         <button className="btn btn-sm btn-ghost" onClick={onNewAnnotation}>
           <PlusIcon size={14} /> 手动新增
         </button>
-        {aiConfigured ? (
-          <button
-            className="btn btn-sm btn-gold-soft"
-            onClick={onBatchAi}
-            disabled={Boolean(jobRunning) || pendingCount === 0}
-            title="按顺序点评最多 20 条待审核标注"
-          >
-            <SparklesIcon size={14} />
-            {jobRunning ? `AI 点评中 ${aiJob?.completed ?? 0}/${aiJob?.total ?? 0}` : "AI 批量点评"}
-          </button>
-        ) : (
-          <span className="queue-ai-note" title="在项目根目录 .env 配置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL 后启用">
-            AI 点评未配置（可选）
-          </span>
-        )}
+        <span className="queue-mode-note" title="K 线不会自动更新；需要新数据时点击上方“刷新数据”">
+          手动更新 · 非实时
+        </span>
       </div>
-
-      {aiJob && (jobRunning || aiJob.status !== "completed") && (
-        <div className={`ai-job-bar ${aiJob.status}`}>
-          <div className="ai-job-text">
-            <span>
-              {jobRunning
-                ? `AI 正在复核 ${aiJob.completed}/${aiJob.total}`
-                : aiJob.status === "failed"
-                  ? `AI 任务失败：${aiJob.error_message || "未知错误"}`
-                  : `AI 任务结束：成功 ${aiJob.completed}，失败 ${aiJob.failed}`}
-            </span>
-            {jobRunning && <b>{progress}%</b>}
-          </div>
-          {jobRunning && (
-            <div className="progress-track">
-              <div className="progress-fill" style={{ width: `${progress}%` }} />
-            </div>
-          )}
-        </div>
-      )}
 
       {sorted.length === 0 ? (
         <div className="queue-empty">
@@ -127,12 +87,6 @@ export default function QueuePanel({
       ) : (
         <div className="ann-list">
           {sorted.map((a) => {
-            const aiText =
-              a.ai_status === "ok" && a.ai_confidence !== null
-                ? `AI ${(a.ai_confidence * 100).toFixed(0)}%`
-                : a.ai_status === "error"
-                  ? "AI 失败"
-                  : null;
             return (
               <button key={a.id} className={`ann-item status-${a.status}`} onClick={() => onSelect(a.id)}>
                 <span className={`ann-rail ${a.direction}`} />
@@ -160,14 +114,6 @@ export default function QueuePanel({
                         <span className="ann-note-preview">{a.review_note}</span>
                       </>
                     )}
-                    {aiText && (
-                      <>
-                        <span className="sep">·</span>
-                        <span className={`ai-mini ${a.ai_status === "ok" ? (a.ai_decision || "") : "error"}`}>
-                          <SparklesIcon size={10} /> {aiText}
-                        </span>
-                      </>
-                    )}
                   </span>
                 </span>
                 <ChevronRightIcon size={15} className="ann-chevron" />
@@ -179,7 +125,7 @@ export default function QueuePanel({
 
       <div className="queue-footnote">
         <AlertIcon size={13} />
-        <span>规则信号来自 pa_analyzer 移植逻辑；AI 点评与人工审核只作复盘参考，不构成投资建议。</span>
+        <span>规则信号来自 pa_analyzer 移植逻辑；人工审核仅作复盘参考，不构成投资建议。</span>
       </div>
     </div>
   );

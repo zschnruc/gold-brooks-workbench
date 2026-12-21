@@ -5,7 +5,6 @@ from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
-NEW_YORK = ZoneInfo("America/New_York")
 UTC = timezone.utc
 
 
@@ -27,13 +26,8 @@ def iso_utc(dt: datetime) -> str:
 
 
 def session_date_for(ts_utc: datetime) -> str:
-    """CME-style trading date: New York local time + 7 hours.
-
-    Sunday 18:00 ET -> Monday session; Monday 17:00 ET -> Tuesday session.
-    """
-    et = ts_utc.astimezone(NEW_YORK)
-    naive = et.replace(tzinfo=None)
-    return (naive + timedelta(hours=7)).date().isoformat()
+    """Beijing natural day: 00:00–24:00 Asia/Shanghai belongs to the same date."""
+    return ts_utc.astimezone(SHANGHAI).date().isoformat()
 
 
 def is_bar_complete(ts_utc: datetime, interval_minutes: int = 5, now: datetime | None = None) -> bool:

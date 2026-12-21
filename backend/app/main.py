@@ -10,13 +10,11 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .config import Settings, get_settings
+from .config import get_settings
 from .db import get_conn, init_db
 from .providers.eastmoney import DataFetchError, fetch_raw_klines
-from .services.ai_service import create_ai_job, get_ai_job, review_annotation_ai
 from .services.annotation_engine import AnnotationValidationError
 from .services.export import export_csv, export_json
-from .services.llm_client import LLMError, LLMNotConfiguredError
 from .services.workbench_service import (
     NotFoundError,
     create_manual_annotation,
@@ -29,7 +27,7 @@ from .services.workbench_service import (
     update_annotation,
 )
 
-app = FastAPI(title="Gold Brooks Workbench", version="0.2.0")
+app = FastAPI(title="Gold Brooks Workbench", version="0.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -72,17 +70,6 @@ async def _not_found_handler(_: Request, exc: NotFoundError) -> JSONResponse:
     return _error(404, "NOT_FOUND", str(exc))
 
 
-@app.exception_handler(LLMNotConfiguredError)
-async def _llm_not_configured_handler(_: Request, exc: LLMNotConfiguredError) -> JSONResponse:
-    return _error(409, "LLM_NOT_CONFIGURED", str(exc))
-
-
-@app.exception_handler(LLMError)
-async def _llm_error_handler(_: Request, exc: LLMError) -> JSONResponse:
-    status = 400 if exc.code in {"NO_ANNOTATIONS", "LLM_BAD_REQUEST"} else 502
-    return _error(status, exc.code, exc.message)
-
-
 # ---------------------------------------------------------------------------
 # Request models
 # ---------------------------------------------------------------------------
@@ -113,12 +100,6 @@ class AnnotationPatchRequest(BaseModel):
     review_note: str | None = None
 
 
-class AIJobRequest(BaseModel):
-    annotation_ids: list[int] | None = None
-    only_pending: bool = True
-    limit: int = Field(default=20, ge=1, le=100)
-
-
 # ---------------------------------------------------------------------------
 # API
 # ---------------------------------------------------------------------------
@@ -139,7 +120,6 @@ def health() -> dict[str, Any]:
         "db": "ok",
         "has_data": has_data,
         "data_source": source["source"] if source else None,
-        "llm": {"configured": settings.llm_configured, "model": settings.llm_model or None},
         "eastmoney_secid": settings.eastmoney_secid,
     }
 
@@ -213,26 +193,6 @@ def annotation_get(annotation_id: int) -> dict[str, Any]:
 @app.get("/api/annotations/{annotation_id}/events")
 def annotation_events(annotation_id: int) -> list[dict[str, Any]]:
     return list_events(annotation_id, get_settings())
-
-
-@app.post("/api/annotations/{annotation_id}/ai-review")
-def annotation_ai_review(annotation_id: int) -> dict[str, Any]:
-    return review_annotation_ai(annotation_id, get_settings())
-
-
-@app.post("/api/ai/jobs")
-def ai_job_create(req: AIJobRequest) -> dict[str, Any]:
-    return create_ai_job(
-        annotation_ids=req.annotation_ids,
-        only_pending=req.only_pending,
-        limit=req.limit,
-        settings=get_settings(),
-    )
-
-
-@app.get("/api/ai/jobs/{job_id}")
-def ai_job_get(job_id: int) -> dict[str, Any]:
-    return get_ai_job(job_id, get_settings())
 
 
 @app.get("/api/stats")

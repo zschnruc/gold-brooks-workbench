@@ -15,7 +15,6 @@ import {
   InfoIcon,
   PlusIcon,
   RefreshIcon,
-  SparklesIcon,
 } from "./components/Icons";
 import { api, ApiError, exportUrl } from "./lib/api";
 import {
@@ -30,7 +29,6 @@ import {
   setupShort,
 } from "./lib/format";
 import type {
-  AiJob,
   Annotation,
   Bar,
   DirectionFilter,
@@ -74,8 +72,8 @@ function EmptyState({
           变成可审核的价格行为标注。
         </h2>
         <p>
-          抓取最近 3 个交易日的 XAUUSD 5 分钟 K 线。规则引擎会按
-          <code>pa_analyzer.py</code> 的逻辑识别 H/L 计数、楔形、摆动点与市场周期，并补全触发、止损与目标；你可以逐条确认、修改，或让 AI 做可选点评。
+          手动抓取 XAUUSD 最近 3 个<strong>北京时间自然日</strong>的 5 分钟 K 线。规则引擎按
+          <code>pa_analyzer.py</code> 的逻辑识别 H/L 计数、楔形、摆动点与市场周期，并补全触发、止损与目标；你可以逐条确认、驳回、修改，或手动新增标注。
         </p>
         <div className="empty-actions">
           <button className="btn btn-primary btn-lg" onClick={onFetch} disabled={fetching}>
@@ -89,7 +87,7 @@ function EmptyState({
         <div className="empty-steps">
           <span><i>01</i> 抓取东方财富 122.XAU</span>
           <span><i>02</i> 规则识别 H/L 与楔形</span>
-          <span><i>03</i> 人工确认 · 可选 AI 点评</span>
+          <span><i>03</i> 人工确认 · 手动新增标注</span>
         </div>
       </div>
       <div className="empty-art" aria-hidden="true">
@@ -206,7 +204,6 @@ function App() {
   const [modalBar, setModalBar] = useState<Bar | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast>(null);
-  const [aiJob, setAiJob] = useState<AiJob | null>(null);
   const [demoLoading, setDemoLoading] = useState(false);
   const toastTimer = useRef<number | null>(null);
 
@@ -244,35 +241,6 @@ function App() {
     };
   }, []);
 
-  // Poll AI batch job.
-  useEffect(() => {
-    if (!aiJob || (aiJob.status !== "queued" && aiJob.status !== "running")) return;
-    let alive = true;
-    const jobId = aiJob.id;
-    const timer = window.setInterval(async () => {
-      try {
-        const job = await api.getAiJob(jobId);
-        if (!alive) return;
-        setAiJob(job);
-        if (job.status === "completed" || job.status === "partial_failed" || job.status === "failed") {
-          window.clearInterval(timer);
-          await reloadWorkbench();
-          if (job.status === "completed") showToast({ type: "success", message: `AI 点评完成：${job.completed}/${job.total} 条` });
-          else if (job.status === "partial_failed") showToast({ type: "info", message: `AI 点评完成 ${job.completed} 条，失败 ${job.failed} 条` });
-          else showToast({ type: "error", message: `AI 任务失败：${job.error_message || "未知错误"}` });
-        }
-      } catch (e) {
-        if (!alive) return;
-        window.clearInterval(timer);
-        showToast({ type: "error", message: errMsg(e) });
-      }
-    }, 900);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [aiJob?.id, aiJob?.status, reloadWorkbench, showToast]);
-
   const afterDataLoaded = useCallback(
     (data: Workbench, opts: { demo?: boolean; cached?: boolean } = {}) => {
       setWb(data);
@@ -280,7 +248,6 @@ function App() {
       setSelectedId(null);
       setClickedBar(null);
       setModalOpen(false);
-      setAiJob(null);
       setTab("queue");
       setStatusFilter(DEFAULT_STATUS);
       setDirectionFilter(DEFAULT_DIRECTION);
@@ -422,46 +389,6 @@ function App() {
     [selected, reloadWorkbench, showToast]
   );
 
-  const handleAiReview = useCallback(async () => {
-    if (!selected || busyAction) return;
-    setBusyAction("ai");
-    try {
-      await api.aiReview(selected.id);
-      await reloadWorkbench(selected.id);
-      showToast({ type: "success", message: "AI 点评已更新" });
-    } catch (e) {
-      const msg = errMsg(e);
-      showToast({ type: "error", message: msg });
-      try {
-        await reloadWorkbench(selected.id);
-      } catch {
-        // ignore
-      }
-      throw e;
-    } finally {
-      setBusyAction(null);
-    }
-  }, [selected, busyAction, reloadWorkbench, showToast]);
-
-  const handleBatchAi = useCallback(async () => {
-    if (busyAction === "batch-ai") return;
-    const pending = sortAnnotations(annotations.filter((a) => a.status === "pending")).slice(0, 20);
-    if (pending.length === 0) {
-      showToast({ type: "info", message: "没有待审核标注可点评" });
-      return;
-    }
-    setBusyAction("batch-ai");
-    try {
-      const job = await api.createAiJob({ annotation_ids: pending.map((a) => a.id), limit: 20 });
-      setAiJob(job);
-      showToast({ type: "info", message: `已创建 AI 点评任务（${job.total} 条）` });
-    } catch (e) {
-      showToast({ type: "error", message: errMsg(e) });
-    } finally {
-      setBusyAction(null);
-    }
-  }, [annotations, busyAction, showToast]);
-
   const handleCreate = useCallback(
     async (payload: Record<string, unknown>): Promise<Annotation> => {
       setBusyAction("create");
@@ -499,7 +426,6 @@ function App() {
 
   const hasData = Boolean(wb?.has_data && bars.length > 0);
   const summary = wb?.summary;
-  const aiConfigured = Boolean(wb?.ai.configured);
 
   const dateRange = summary && summary.sessions.length > 0
     ? `${summary.sessions[0]} → ${summary.sessions[summary.sessions.length - 1]}`
@@ -556,20 +482,14 @@ function App() {
         </div>
 
         <div className="topbar-actions">
-          <span
-            className={`ai-chip ${aiConfigured ? "on" : "off"}`}
-            title={
-              aiConfigured
-                ? `AI 点评已配置：${wb?.ai.model || "LLM"}${wb?.ai.base_url_host ? ` @ ${wb?.ai.base_url_host}` : ""}`
-                : "未配置大模型（可选）。在项目根目录 .env 中设置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL 后重启后端即可启用。"
-            }
+          <button
+            className="btn btn-primary"
+            onClick={handleFetch}
+            disabled={fetching}
+            title="手动刷新：重新抓取最近 3 个北京时间自然日的 5 分钟 K 线并重新分析（不自动轮询、不做实时推送）"
           >
-            <i />
-            {aiConfigured ? `AI 已配置${wb?.ai.model ? ` · ${wb.ai.model}` : ""}` : "AI 可选 · 未配置"}
-          </span>
-          <button className="btn btn-primary" onClick={handleFetch} disabled={fetching}>
             <RefreshIcon size={15} className={fetching ? "spin" : ""} />
-            {fetching ? "抓取中…" : "抓取数据"}
+            {fetching ? "刷新中…" : hasData ? "刷新数据" : "抓取数据"}
           </button>
         </div>
       </header>
@@ -628,6 +548,15 @@ function App() {
               <div className="chart-header">
                 <PriceHeader summary={summary} bars={bars} config={wb?.config} />
                 <div className="chart-header-actions">
+                  <button
+                    className="btn btn-ghost btn-sm refresh-inline-btn"
+                    onClick={handleFetch}
+                    disabled={fetching}
+                    title="手动刷新：重新抓取最近 3 个北京时间自然日的 K 线并重新分析（不自动更新）"
+                  >
+                    <RefreshIcon size={14} className={fetching ? "spin" : ""} />
+                    {fetching ? "刷新中…" : "手动刷新"}
+                  </button>
                   <button className="btn btn-ghost btn-sm" onClick={openNewModal} title="以选中的 K 线为信号 K 线，手动新增一条标注">
                     <PlusIcon size={14} /> 新增标注
                   </button>
@@ -761,24 +690,19 @@ function App() {
                 (selected ? (
                   <AnnotationDetail
                     annotation={selected}
-                    aiConfigured={aiConfigured}
                     busy={busyAction !== null}
                     hasNextPending={Boolean(nextPending)}
                     onBack={() => setSelectedId(null)}
                     onNextPending={handleNextPending}
                     onPatch={handlePatch}
-                    onAiReview={handleAiReview}
                   />
                 ) : (
                   <QueuePanel
                     annotations={visibleAnnotations}
                     totalCount={annotations.length}
                     pendingCount={pendingAll.length}
-                    aiConfigured={aiConfigured}
-                    aiJob={aiJob}
                     filtersActive={filtersActive}
                     onSelect={(id) => setSelectedId(id)}
-                    onBatchAi={handleBatchAi}
                     onResetFilters={resetFilters}
                     onNewAnnotation={openNewModal}
                   />
@@ -803,7 +727,7 @@ function App() {
             "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.2</span>
+        <span className="footer-right">Gold Brooks Workbench v0.3</span>
       </footer>
 
       <NewAnnotationModal

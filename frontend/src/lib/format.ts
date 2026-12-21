@@ -167,12 +167,6 @@ export function cycleClass(cycle: string | null | undefined): "bull" | "bear" | 
   return "range";
 }
 
-export function aiDecisionCN(d: string | null | undefined): string {
-  if (d === "accept") return "AI 倾向接受";
-  if (d === "reject") return "AI 存疑";
-  return "AI 未点评";
-}
-
 export function originCN(origin: string): string {
   if (origin === "legacy") return "H/L 规则";
   if (origin === "wedge") return "楔形规则";

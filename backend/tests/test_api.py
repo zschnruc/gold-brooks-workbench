@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import time
-
 
 def test_empty_then_demo_workbench(client):
     r = client.get("/api/workbench")
@@ -17,7 +15,7 @@ def test_empty_then_demo_workbench(client):
     assert wb["summary"]["bar_count"] > 600
     assert len(wb["annotations"]) > 10
     assert len(wb["bars"]) == wb["summary"]["bar_count"]
-    assert wb["ai"]["configured"] is False
+    assert "ai" not in wb
     assert any(a["setup_code"].startswith("H") for a in wb["annotations"])
     assert any(a["setup_code"].startswith("L") for a in wb["annotations"])
     assert any(a["setup_code"].startswith("WEDGE") for a in wb["annotations"])
@@ -112,52 +110,43 @@ def test_export_and_stats(client):
     assert stats["confirmed"] >= 1
 
 
-def test_ai_not_configured_returns_409(client):
+def test_ai_endpoints_removed(client):
     wb = client.post("/api/data/demo").json()
     ann = wb["annotations"][0]
-    r = client.post(f"/api/annotations/{ann['id']}/ai-review")
-    assert r.status_code == 409
-    assert r.json()["error"]["code"] == "LLM_NOT_CONFIGURED"
+    assert client.post(f"/api/annotations/{ann['id']}/ai-review").status_code in {404, 405}
+    assert client.post("/api/ai/jobs", json={}).status_code in {404, 405}
+    assert client.get("/api/ai/jobs/1").status_code in {404, 405}
+    health = client.get("/api/health").json()
+    assert "llm" not in health
+    assert "ai" not in client.get("/api/workbench").json()
 
 
-def test_ai_review_mock_and_batch_job(client, monkeypatch):
-    monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.test/v1")
-    monkeypatch.setenv("LLM_API_KEY", "sk-test-secret")
-    monkeypatch.setenv("LLM_MODEL", "mock-model")
+def test_manual_refresh_fetches_and_reanalyzes(client, monkeypatch):
+    from app.services.demo_data import generate_demo_raw_rows
 
-    def fake_call(system_prompt, user_prompt, settings):
-        assert "bars_after_signal_included" in user_prompt
-        assert "bars_after_signal_included\":0" in user_prompt.replace(" ", "")
+    calls = []
+
+    def fake_fetch(settings, force_refresh=False):
+        calls.append(force_refresh)
         return (
+            generate_demo_raw_rows(),
             {
-                "decision": "accept",
-                "confidence": 0.78,
-                "rationale": "多头背景下的回调入场，信号K线收盘较强。",
-                "invalidation": "跌破止损失效",
-                "risk_flags": ["5分钟噪音较大"],
+                "from_cache": False,
+                "fetched_at": "2026-12-21T12:00:00Z",
+                "meta": {"name": "黄金/美元"},
+                "errors": [],
             },
-            "mock-model",
         )
 
-    monkeypatch.setattr("app.services.ai_service.call_llm_json", fake_call)
-    wb = client.post("/api/data/demo").json()
-    ann = next(a for a in wb["annotations"] if a["status"] == "pending")
-    r = client.post(f"/api/annotations/{ann['id']}/ai-review")
-    assert r.status_code == 200, r.text
-    reviewed = r.json()
-    assert reviewed["ai_status"] == "ok"
-    assert reviewed["ai_decision"] == "accept"
-    assert reviewed["ai_confidence"] == 0.78
-    assert reviewed["status"] == "pending"  # AI never changes human status
-    assert reviewed["human_touched"] is False
-
-    r = client.post("/api/ai/jobs", json={"annotation_ids": [ann["id"]], "limit": 1})
-    assert r.status_code == 200, r.text
-    job_id = r.json()["id"]
-    for _ in range(50):
-        job = client.get(f"/api/ai/jobs/{job_id}").json()
-        if job["status"] in {"completed", "partial_failed", "failed"}:
-            break
-        time.sleep(0.05)
-    assert job["status"] == "completed"
-    assert job["completed"] == 1
+    monkeypatch.setattr("app.main.fetch_raw_klines", fake_fetch)
+    wb = client.post("/api/data/fetch", json={"days": 3, "force_refresh": True})
+    assert wb.status_code == 200, wb.text
+    data = wb.json()
+    assert calls == [True]
+    assert data["has_data"] is True
+    assert data["summary"]["source"] == "eastmoney"
+    assert data["summary"]["is_demo"] is False
+    assert data["summary"]["sessions"] == ["2026-12-17", "2026-12-18", "2026-12-21"]
+    assert data["summary"]["bar_count"] > 600
+    assert data["ingest"]["from_cache"] is False
+    assert len(data["annotations"]) > 10

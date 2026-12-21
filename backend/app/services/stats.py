@@ -59,6 +59,5 @@ def compute_stats(annotations: list[dict[str, Any]]) -> dict[str, Any]:
         "open": open_count,
         "expired_confirmed": expired_confirmed,
         "by_setup": by_setup_list,
-        "ai_reviewed": sum(1 for a in annotations if a.get("ai_status") == "ok"),
         "sample_note": "仅统计已确认且已出结果的标注；3 个交易日样本很小，仅供复盘参考。",
     }

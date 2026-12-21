@@ -58,15 +58,6 @@ export interface Annotation {
   human_touched: boolean;
   data_hash: string | null;
   analyzer_version: string | null;
-  ai_decision: "accept" | "reject" | null;
-  ai_confidence: number | null;
-  ai_rationale: string | null;
-  ai_invalidation: string | null;
-  ai_risk_flags: string[];
-  ai_model: string | null;
-  ai_status: "ok" | "error" | null;
-  ai_error: string | null;
-  ai_reviewed_at: string | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -135,14 +126,7 @@ export interface Stats {
   open: number;
   expired_confirmed: number;
   by_setup: SetupStat[];
-  ai_reviewed: number;
   sample_note: string;
-}
-
-export interface AiStatus {
-  configured: boolean;
-  model: string | null;
-  base_url_host: string | null;
 }
 
 export interface PublicConfig {
@@ -165,7 +149,6 @@ export interface Workbench {
   wedges: Wedge[];
   annotations: Annotation[];
   stats: Stats;
-  ai: AiStatus;
   config: PublicConfig;
   sessions: SessionMeta[];
   ingest?: {
@@ -177,18 +160,6 @@ export interface Workbench {
     fetch_errors: string[];
     generated_annotations: number;
   };
-}
-
-export interface AiJob {
-  id: number;
-  status: "queued" | "running" | "completed" | "partial_failed" | "failed" | string;
-  total: number;
-  completed: number;
-  failed: number;
-  current_annotation_id: number | null;
-  error_message: string | null;
-  started_at: string;
-  finished_at: string | null;
 }
 
 export type StatusFilter = "active" | "pending" | "confirmed" | "rejected" | "expired" | "all";

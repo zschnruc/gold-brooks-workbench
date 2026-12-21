@@ -41,7 +41,7 @@ export default function StatsPanel({ stats }: Props) {
         <div className="kpi">
           <span className="kpi-label">已触发</span>
           <b className="kpi-value">{stats.triggered}</b>
-          <span className="kpi-sub">持有中 {stats.open} · AI 已点评 {stats.ai_reviewed}</span>
+          <span className="kpi-sub">持有中 {stats.open} · 已过期确认 {stats.expired_confirmed}</span>
         </div>
       </div>
 
