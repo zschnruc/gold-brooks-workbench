@@ -796,7 +796,7 @@ function App() {
             "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.3.3</span>
+        <span className="footer-right">Gold Brooks Workbench v0.3.4</span>
       </footer>
 
       <NewAnnotationModal

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,7 @@ from .services.workbench_service import (
     update_annotation,
 )
 
-app = FastAPI(title="Gold Brooks Workbench", version="0.3.3")
+app = FastAPI(title="Gold Brooks Workbench", version="0.3.4")
 
 app.add_middleware(
     CORSMiddleware,
@@ -125,21 +126,29 @@ def health() -> dict[str, Any]:
     }
 
 
+# Serialize manual refreshes: FastAPI runs this sync endpoint in a thread pool,
+# so rapid repeated clicks would otherwise fire several Eastmoney requests in
+# parallel before the first one records its backoff — exactly the pattern that
+# triggers Eastmoney's empty-response rate limit.
+_fetch_lock = threading.Lock()
+
+
 @app.post("/api/data/fetch")
 def data_fetch(req: FetchRequest) -> dict[str, Any]:
     settings = get_settings()
-    raw_rows, meta = fetch_market_data(settings, force_refresh=req.force_refresh)
-    return ingest_raw_rows(
-        raw_rows,
-        meta.get("source") or "eastmoney",
-        settings=settings,
-        from_cache=bool(meta.get("from_cache")),
-        fetched_at=meta.get("fetched_at"),
-        meta=meta.get("meta"),
-        fetch_errors=meta.get("errors"),
-        days=req.days,
-        cache_reason=meta.get("cache_reason"),
-    )
+    with _fetch_lock:
+        raw_rows, meta = fetch_market_data(settings, force_refresh=req.force_refresh)
+        return ingest_raw_rows(
+            raw_rows,
+            meta.get("source") or "eastmoney",
+            settings=settings,
+            from_cache=bool(meta.get("from_cache")),
+            fetched_at=meta.get("fetched_at"),
+            meta=meta.get("meta"),
+            fetch_errors=meta.get("errors"),
+            days=req.days,
+            cache_reason=meta.get("cache_reason"),
+        )
 
 
 @app.post("/api/data/demo")

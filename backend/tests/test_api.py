@@ -182,3 +182,59 @@ def test_manual_refresh_falls_back_to_cnbc_source(client, monkeypatch):
     assert data["ingest"]["fetch_errors"]
     assert data["summary"]["sessions"] == ["2026-12-17", "2026-12-18", "2026-12-21"]
     assert client.get("/api/health").json()["data_source"] == "cnbc"
+
+
+def test_concurrent_refresh_requests_are_serialized(client, monkeypatch):
+    """Rapid / parallel refresh clicks must not reach Eastmoney concurrently."""
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from app.main import FetchRequest, data_fetch
+    from app.services.demo_data import generate_demo_raw_rows
+
+    state = {"active": 0, "max_active": 0, "calls": 0}
+    guard = threading.Lock()
+
+    def fake_fetch(settings, force_refresh=False):
+        with guard:
+            state["active"] += 1
+            state["calls"] += 1
+            state["max_active"] = max(state["max_active"], state["active"])
+        time.sleep(0.15)
+        with guard:
+            state["active"] -= 1
+        return (
+            generate_demo_raw_rows(),
+            {
+                "source": "eastmoney",
+                "fallback": False,
+                "from_cache": True,
+                "fetched_at": "2026-12-21T12:00:00Z",
+                "meta": {"sync_mode": "local_only", "cache_reason": "network_error"},
+                "errors": [],
+                "primary_errors": [],
+            },
+        )
+
+    monkeypatch.setattr("app.main.fetch_market_data", fake_fetch)
+
+    results = []
+    errors = []
+
+    def worker():
+        try:
+            results.append(data_fetch(FetchRequest(days=3, force_refresh=False)))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert errors == []
+    assert state["calls"] == 4
+    assert state["max_active"] == 1
+    assert all(r["has_data"] is True for r in results)
