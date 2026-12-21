@@ -1,14 +1,14 @@
 # Gold Brooks Workbench
 
-XAUUSD 5 分钟 K 线 + Al Brooks 价格行为标注工作台（v0.3.2）。
+XAUUSD 5 分钟 K 线 + Al Brooks 价格行为标注工作台（v0.3.3）。
 
 手动抓取最近 3 个**北京时间自然日**的现货黄金 5 分钟 K 线，按照 **`pa_analyzer.py` 的 Al Brooks 分析逻辑**识别 H/L 回调入场、楔形反转、摆动点与市场周期，自动补全触发价、止损、T1/T2 目标并模拟触发结果；支持人工确认 / 驳回 / 修改 / 手动新增、审计日志、统计与 JSON / CSV 导出。不做大模型点评，也不做实时推送或自动轮询。
 
 ## 核心特性
 
-- **数据源**：优先东方财富 `secid=122.XAU`（黄金/美元）5 分钟 K 线接口 `push2his.eastmoney.com/api/qt/stock/kline/get?klt=5`；该接口被频控/空响应时，自动改用同源分时接口 `trends2/get` 的 1 分钟数据在本地聚合成 5 分钟 K 线（`meta.fetch_mode=trends2_resampled_5m`，界面提示）；东方财富整体不可达再回退 **CNBC 现货黄金 `XAU=`**（`source=cnbc`）。东方财富请求使用 IPv4 直连 + TLS SNI，原始响应与 5 分钟结果保存在 `data/cache/`，入库数据保存在 `data/workbench.sqlite`。
+- **数据源（本地优先 + 增量同步）**：优先东方财富 `secid=122.XAU`（黄金/美元）5 分钟 K 线接口 `push2his.eastmoney.com/api/qt/stock/kline/get?klt=5`；首次抓取全量保存到 `data/cache/eastmoney_122_XAU_5m_local.json`，之后刷新只按本地最新 K 线时间请求缺失的最新一段（`lmt=缺失根数+3`，最少 6 根）并合并进本地库；最新 K 线未收盘、上次检查无新数据或处于失败退避期时不发网络请求。首次抓取时该接口被频控/空响应，才改用同源分时接口 `trends2/get` 的 1 分钟数据在本地聚合成 5 分钟 K 线（`meta.fetch_mode=trends2_resampled_5m`）；只有本地库为空且东方财富整体不可达时才回退 **CNBC 现货黄金 `XAU=`**（`source=cnbc`）。东方财富请求使用 IPv4 直连 + TLS SNI，入库数据保存在 `data/workbench.sqlite`。
 - **交易日口径**：**北京时间自然日**（`Asia/Shanghai` 00:00–24:00），界面显示北京时间。
-- **手动刷新**：工作台顶部与图表操作区都有“刷新数据 / 手动刷新”按钮；只有点击时才重新抓取并重跑规则分析，不自动轮询、不做实时推送。
+- **手动刷新**：工作台顶部与图表操作区都有“刷新数据 / 手动刷新”按钮；只有点击时才以本地库为起点增量抓取缺失 K 线并重跑规则分析，不自动轮询、不做实时推送。
 - **规则核心**：从 `pa_analyzer.py` 逐行移植，包含：
   - EMA20 背景（等价 `ewm(span=20, adjust=False)`）
   - K 线分类（`body/range ≥ 0.45` 趋势 K、`< 0.25` Doji、其余区间 K）

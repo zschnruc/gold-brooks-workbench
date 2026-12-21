@@ -154,6 +154,7 @@ export interface Workbench {
   ingest?: {
     source: string;
     from_cache: boolean;
+    cache_reason?: string | null;
     sessions: string[];
     bar_count: number;
     warnings: string[];

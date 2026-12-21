@@ -152,6 +152,7 @@ def ingest_raw_rows(
     meta: dict[str, Any] | None = None,
     fetch_errors: list[str] | None = None,
     days: int | None = None,
+    cache_reason: str | None = None,
 ) -> dict[str, Any]:
     settings = settings or get_settings()
     init_db(settings.db_path)
@@ -201,6 +202,7 @@ def ingest_raw_rows(
     result["ingest"] = {
         "source": source,
         "from_cache": from_cache,
+        "cache_reason": cache_reason,
         "sessions": normalized.sessions,
         "bar_count": len(normalized.display_bars),
         "rejected_count": normalized.rejected_count,

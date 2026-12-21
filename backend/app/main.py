@@ -28,7 +28,7 @@ from .services.workbench_service import (
     update_annotation,
 )
 
-app = FastAPI(title="Gold Brooks Workbench", version="0.3.2")
+app = FastAPI(title="Gold Brooks Workbench", version="0.3.3")
 
 app.add_middleware(
     CORSMiddleware,
@@ -138,6 +138,7 @@ def data_fetch(req: FetchRequest) -> dict[str, Any]:
         meta=meta.get("meta"),
         fetch_errors=meta.get("errors"),
         days=req.days,
+        cache_reason=meta.get("cache_reason"),
     )
 
 

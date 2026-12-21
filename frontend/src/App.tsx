@@ -242,7 +242,19 @@ function App() {
   }, []);
 
   const afterDataLoaded = useCallback(
-    (data: Workbench, opts: { demo?: boolean; cached?: boolean; fallback?: boolean; eastmoneyMode?: string } = {}) => {
+    (
+      data: Workbench,
+      opts: {
+        demo?: boolean;
+        cached?: boolean;
+        fallback?: boolean;
+        eastmoneyMode?: string;
+        cacheReason?: string;
+        syncMode?: string;
+        barsAdded?: number;
+        deltaRequested?: number;
+      } = {}
+    ) => {
       setWb(data);
       setLoadError(null);
       setSelectedId(null);
@@ -264,8 +276,24 @@ function App() {
         });
         showToast({ type: "success", message: `已通过 CNBC 备用源抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注` });
       } else if (opts.cached) {
-        setBanner({ type: "info", message: `实时接口暂不可用，已回退到本地缓存（抓取时间 ${fmtDateTime(data.summary.fetched_at)}）。` });
-        showToast({ type: "info", message: `已使用缓存数据：${data.summary.bar_count} 根 K 线，${n} 条规则标注` });
+        const reason = opts.cacheReason || "network_error";
+        if (reason === "up_to_date") {
+          setBanner({
+            type: "info",
+            message: "本地已保存的 5 分钟 K 线已是最新，本次没有重复请求东方财富；下次只在新的 5 分钟 K 线收盘后才增量补齐。",
+          });
+          showToast({ type: "info", message: `本地已是最新：${data.summary.bar_count} 根 K 线，${n} 条规则标注（未发起网络请求）` });
+        } else {
+          const localUpdated =
+            typeof data.ingest?.meta?.local_updated_at === "string"
+              ? fmtDateTime(data.ingest.meta.local_updated_at)
+              : fmtDateTime(data.summary.fetched_at);
+          setBanner({
+            type: "info",
+            message: `东方财富增量接口暂不可用（可能触发频控），已继续使用本地保存的数据（本地更新于 ${localUpdated}），稍后会自动重试，不会重复抓全量。`,
+          });
+          showToast({ type: "info", message: `使用本地数据：${data.summary.bar_count} 根 K 线，${n} 条规则标注` });
+        }
       } else if (opts.eastmoneyMode === "trends2_resampled_5m") {
         setBanner({
           type: "info",
@@ -274,7 +302,18 @@ function App() {
         showToast({ type: "success", message: `已通过东方财富分时聚合抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注` });
       } else {
         setBanner(null);
-        showToast({ type: "success", message: `已抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注` });
+        if (opts.syncMode === "incremental") {
+          const added = opts.barsAdded ?? 0;
+          showToast({
+            type: "success",
+            message:
+              added > 0
+                ? `增量更新 +${added} 根 K 线（本次仅请求最新 ${opts.deltaRequested ?? "?"} 根），当前共 ${data.summary.bar_count} 根，生成 ${n} 条规则标注`
+                : `已向东方财富增量检查（最新 ${opts.deltaRequested ?? "?"} 根），暂无新 K 线，当前共 ${data.summary.bar_count} 根`,
+          });
+        } else {
+          showToast({ type: "success", message: `已抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注` });
+        }
       }
     },
     [showToast]
@@ -288,8 +327,13 @@ function App() {
       const data = await api.fetchData(3, false);
       afterDataLoaded(data, {
         cached: Boolean(data.ingest?.from_cache),
+        cacheReason: typeof data.ingest?.cache_reason === "string" ? data.ingest.cache_reason : undefined,
         fallback: data.summary.source === "cnbc",
         eastmoneyMode: typeof data.ingest?.meta?.fetch_mode === "string" ? data.ingest.meta.fetch_mode : undefined,
+        syncMode: typeof data.ingest?.meta?.sync_mode === "string" ? data.ingest.meta.sync_mode : undefined,
+        barsAdded: typeof data.ingest?.meta?.bars_added === "number" ? data.ingest.meta.bars_added : undefined,
+        deltaRequested:
+          typeof data.ingest?.meta?.delta_requested === "number" ? data.ingest.meta.delta_requested : undefined,
       });
     } catch (e) {
       const msg = errMsg(e);
@@ -452,7 +496,7 @@ function App() {
       <i /> 演示数据
     </span>
   ) : summary?.source === "eastmoney" ? (
-    <span className="source-chip" title="东方财富行情 · secid=122.XAU（5 分钟 K 线接口 klt=5；直连不可用时改用东方财富 1 分钟分时聚合成 5 分钟）">
+    <span className="source-chip" title="东方财富行情 · secid=122.XAU（5 分钟 K 线接口 klt=5；首次抓取后保存在本地，之后只增量请求缺失的最新 K 线；直连不可用时用东方财富 1 分钟分时聚合成 5 分钟）">
       <i /> 东方财富 · 122.XAU
     </span>
   ) : summary?.source === "cnbc" ? (
@@ -506,7 +550,7 @@ function App() {
             className="btn btn-primary"
             onClick={handleFetch}
             disabled={fetching}
-            title="手动刷新：重新抓取最近 3 个北京时间自然日的 5 分钟 K 线并重新分析（不自动轮询、不做实时推送）"
+            title="手动刷新：以本地已保存的 5 分钟 K 线为起点，只向东方财富增量请求尚未抓到的最新 K 线并重新分析；未收盘或处于退避期时不发请求（不自动轮询、不做实时推送）"
           >
             <RefreshIcon size={15} className={fetching ? "spin" : ""} />
             {fetching ? "刷新中…" : hasData ? "刷新数据" : "抓取数据"}
@@ -572,7 +616,7 @@ function App() {
                     className="btn btn-ghost btn-sm refresh-inline-btn"
                     onClick={handleFetch}
                     disabled={fetching}
-                    title="手动刷新：重新抓取最近 3 个北京时间自然日的 K 线并重新分析（不自动更新）"
+                    title="手动刷新：以本地已保存的 K 线为起点，只增量请求最新缺失的 5 分钟 K 线并重新分析（不自动更新）"
                   >
                     <RefreshIcon size={14} className={fetching ? "spin" : ""} />
                     {fetching ? "刷新中…" : "手动刷新"}
@@ -752,7 +796,7 @@ function App() {
             "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.3.2</span>
+        <span className="footer-right">Gold Brooks Workbench v0.3.3</span>
       </footer>
 
       <NewAnnotationModal
