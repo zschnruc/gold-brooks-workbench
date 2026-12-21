@@ -1,0 +1,639 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ColorType,
+  CrosshairMode,
+  LineStyle,
+  TickMarkType,
+  createChart,
+  type IChartApi,
+  type IPriceLine,
+  type ISeriesApi,
+  type LineWidth,
+  type MouseEventParams,
+  type SeriesMarker,
+  type Time,
+  type UTCTimestamp,
+} from "lightweight-charts";
+
+import type { Annotation, Bar, SwingPoint, Wedge } from "../types";
+import {
+  barTimeSec,
+  directionCN,
+  fmtClock,
+  fmtMonth,
+  fmtMonthDay,
+  fmtPlainPrice,
+  fmtPrice,
+  fmtShort,
+  fmtYear,
+  sessionLabel,
+  setupShort,
+  statusCN,
+} from "../lib/format";
+
+const C = {
+  bg: "#FBF8F2",
+  text: "#8C8374",
+  grid: "#EFE8DB",
+  border: "#E4DBCB",
+  bull: "#C94B3C",
+  bear: "#1F8A70",
+  ema: "#B2863B",
+  amber: "#C58A2B",
+  rejected: "#9C9589",
+  expired: "#B7AFA1",
+  ink: "#1D1B18",
+  blue: "#3B6FA1",
+  swing: "#B9AD98",
+};
+
+interface OverlayState {
+  separators: { x: number; label: string; key: string }[];
+  risk: { left: number; top: number; width: number; height: number } | null;
+  reward: { left: number; top: number; width: number; height: number } | null;
+  width: number;
+}
+
+interface Props {
+  bars: Bar[];
+  swingHighs: SwingPoint[];
+  swingLows: SwingPoint[];
+  wedges: Wedge[];
+  annotations: Annotation[];
+  selected: Annotation | null;
+  showEma: boolean;
+  showSwings: boolean;
+  showWedges: boolean;
+  viewRequest: { mode: "recent" | "all"; token: number } | null;
+  onSelectAnnotation: (id: number | null) => void;
+  onBarClick: (bar: Bar) => void;
+}
+
+function markerColor(a: Annotation): string {
+  if (a.status === "pending") return C.amber;
+  if (a.status === "confirmed") return a.direction === "long" ? C.bull : C.bear;
+  if (a.status === "rejected") return C.rejected;
+  return C.expired;
+}
+
+function markerSetupShort(code: string): string {
+  if (code === "WEDGE_BOTTOM") return "楔底";
+  if (code === "WEDGE_TOP") return "楔顶";
+  return setupShort(code);
+}
+
+function markerText(a: Annotation, isSelected: boolean): string {
+  const base = `${markerSetupShort(a.setup_code)} ${a.direction === "long" ? "多" : "空"}`;
+  const prefix = isSelected ? "● " : "";
+  if (a.status === "rejected") return `${prefix}✕ ${base}`;
+  if (a.status === "expired") return `${prefix}${base} 过期`;
+  return `${prefix}${base}`;
+}
+
+export default function ChartPanel({
+  bars,
+  swingHighs,
+  swingLows,
+  wedges,
+  annotations,
+  selected,
+  showEma,
+  showSwings,
+  showWedges,
+  viewRequest,
+  onSelectAnnotation,
+  onBarClick,
+}: Props) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const emaRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const wedgeSeriesRef = useRef<ISeriesApi<"Line">[]>([]);
+  const priceLinesRef = useRef<IPriceLine[]>([]);
+  const overlayRafRef = useRef<number | null>(null);
+  const datasetKeyRef = useRef<string>("");
+
+  const barsRef = useRef(bars);
+  barsRef.current = bars;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
+  const onSelectRef = useRef(onSelectAnnotation);
+  onSelectRef.current = onSelectAnnotation;
+  const onBarClickRef = useRef(onBarClick);
+  onBarClickRef.current = onBarClick;
+
+  const barBySec = useMemo(() => {
+    const map = new Map<number, Bar>();
+    for (const b of bars) map.set(barTimeSec(b.ts), b);
+    return map;
+  }, [bars]);
+  const barBySecRef = useRef(barBySec);
+  barBySecRef.current = barBySec;
+
+  const [hover, setHover] = useState<{ bar: Bar; x: number; y: number } | null>(null);
+  const [overlay, setOverlay] = useState<OverlayState>({ separators: [], risk: null, reward: null, width: 0 });
+  const [denseView, setDenseView] = useState(false);
+
+  const updateOverlayNow = useCallback(() => {
+    const chart = chartRef.current;
+    const series = candleRef.current;
+    const el = containerRef.current;
+    if (!chart || !series || !el) return;
+    const width = el.clientWidth;
+    const ts = chart.timeScale();
+    const range = ts.getVisibleLogicalRange();
+    const nextDense = Boolean(range && range.to - range.from > 240);
+    setDenseView((prev) => (prev === nextDense ? prev : nextDense));
+    const bs = barsRef.current;
+    const seps: OverlayState["separators"] = [];
+    const seen = new Set<string>();
+    for (const b of bs) {
+      if (seen.has(b.session_date)) continue;
+      seen.add(b.session_date);
+      const rawX = ts.timeToCoordinate(barTimeSec(b.ts) as UTCTimestamp);
+      if (rawX !== null) {
+        const x = Number(rawX);
+        if (x >= -10 && x <= width + 10) {
+          seps.push({ x, label: sessionLabel(b.session_date), key: b.session_date });
+        }
+      }
+    }
+
+    let risk: OverlayState["risk"] = null;
+    let reward: OverlayState["reward"] = null;
+    const sel = selectedRef.current;
+    if (sel) {
+      const rawX = ts.timeToCoordinate(barTimeSec(sel.signal_bar_ts) as UTCTimestamp);
+      const x = rawX === null ? 0 : Number(rawX);
+      const left = Math.max(0, Math.min(width - 6, x));
+      const right = Math.max(left, width - 74);
+      const entryPrice = sel.entry_price ?? sel.entry_trigger;
+      const rawYEntry = series.priceToCoordinate(entryPrice);
+      const rawYStop = series.priceToCoordinate(sel.stop_price);
+      const rawYT1 = series.priceToCoordinate(sel.target_1);
+      const yEntry = rawYEntry === null ? null : Number(rawYEntry);
+      const yStop = rawYStop === null ? null : Number(rawYStop);
+      const yT1 = rawYT1 === null ? null : Number(rawYT1);
+      if (yEntry !== null && yStop !== null) {
+        risk = {
+          left,
+          width: Math.max(0, right - left),
+          top: Math.min(yEntry, yStop),
+          height: Math.max(0, Math.abs(yEntry - yStop)),
+        };
+      }
+      if (yEntry !== null && yT1 !== null) {
+        reward = {
+          left,
+          width: Math.max(0, right - left),
+          top: Math.min(yEntry, yT1),
+          height: Math.max(0, Math.abs(yEntry - yT1)),
+        };
+      }
+    }
+    setOverlay({ separators: seps, risk, reward, width });
+  }, []);
+
+  const scheduleOverlay = useCallback(() => {
+    if (overlayRafRef.current !== null) return;
+    overlayRafRef.current = window.requestAnimationFrame(() => {
+      overlayRafRef.current = null;
+      updateOverlayNow();
+    });
+  }, [updateOverlayNow]);
+
+  // Create chart once on mount.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const chart = createChart(el, {
+      width: el.clientWidth || 800,
+      height: el.clientHeight || 480,
+      layout: {
+        background: { type: ColorType.Solid, color: C.bg },
+        textColor: C.text,
+        fontFamily:
+          'Inter, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif',
+        fontSize: 11,
+      },
+      grid: {
+        vertLines: { color: C.grid, style: LineStyle.Solid },
+        horzLines: { color: C.grid, style: LineStyle.Solid },
+      },
+      rightPriceScale: {
+        borderColor: C.border,
+        scaleMargins: { top: 0.12, bottom: 0.1 },
+      },
+      leftPriceScale: { visible: false },
+      timeScale: {
+        borderColor: C.border,
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: 4,
+        barSpacing: 7,
+        minBarSpacing: 2,
+        tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) => {
+          const ms = Number(time) * 1000;
+          if (tickMarkType === TickMarkType.Year) return fmtYear(ms);
+          if (tickMarkType === TickMarkType.Month) return fmtMonth(ms);
+          if (tickMarkType === TickMarkType.DayOfMonth) return fmtMonthDay(ms);
+          return fmtClock(ms);
+        },
+      },
+      localization: {
+        timeFormatter: (time: Time) => fmtShort(new Date(Number(time) * 1000).toISOString()),
+        priceFormatter: (price: number) => price.toFixed(2),
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: { color: "#C4B9A5", width: 1, style: LineStyle.Dashed, labelBackgroundColor: C.ink },
+        horzLine: { color: "#C4B9A5", width: 1, style: LineStyle.Dashed, labelBackgroundColor: C.ink },
+      },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+    });
+    chartRef.current = chart;
+
+    const candle = chart.addCandlestickSeries({
+      upColor: C.bull,
+      downColor: C.bear,
+      borderUpColor: C.bull,
+      borderDownColor: C.bear,
+      wickUpColor: C.bull,
+      wickDownColor: C.bear,
+      priceFormat: { type: "price", precision: 2, minMove: 0.01 },
+    });
+    candleRef.current = candle;
+
+    const ema = chart.addLineSeries({
+      color: C.ema,
+      lineWidth: 1 as LineWidth,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    emaRef.current = ema;
+
+    const handleClick = (param: MouseEventParams) => {
+      if (param.time === undefined || !param.point) return;
+      const sec = Number(param.time);
+      const bar = barBySecRef.current.get(sec);
+      if (!bar) return;
+      onBarClickRef.current(bar);
+      const hits = annotationsRef.current.filter(
+        (a) => a.signal_bar_ts === bar.ts || a.entry_bar_ts === bar.ts
+      );
+      if (hits.length) {
+        const current = selectedRef.current;
+        const chosen =
+          hits.find((a) => a.id === current?.id) ||
+          hits.find((a) => a.status === "pending") ||
+          hits[0];
+        onSelectRef.current(chosen.id);
+      } else if (selectedRef.current) {
+        onSelectRef.current(null);
+      }
+    };
+    chart.subscribeClick(handleClick);
+
+    const handleCrosshair = (param: MouseEventParams) => {
+      if (param.time === undefined || !param.point || param.point.x < 0 || param.point.y < 0) {
+        setHover(null);
+        return;
+      }
+      const bar = barBySecRef.current.get(Number(param.time));
+      if (!bar) {
+        setHover(null);
+        return;
+      }
+      setHover({ bar, x: param.point.x, y: param.point.y });
+    };
+    chart.subscribeCrosshairMove(handleCrosshair);
+
+    const onRange = () => scheduleOverlay();
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+
+    const ro = new ResizeObserver(() => {
+      if (!containerRef.current) return;
+      const w = containerRef.current.clientWidth;
+      const h = containerRef.current.clientHeight;
+      if (w > 0 && h > 0) {
+        chart.applyOptions({ width: w, height: h });
+        scheduleOverlay();
+      }
+    });
+    ro.observe(el);
+
+    scheduleOverlay();
+
+    return () => {
+      ro.disconnect();
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
+      chart.unsubscribeClick(handleClick);
+      chart.unsubscribeCrosshairMove(handleCrosshair);
+      if (overlayRafRef.current !== null) {
+        window.cancelAnimationFrame(overlayRafRef.current);
+        overlayRafRef.current = null;
+      }
+      chart.remove();
+      chartRef.current = null;
+      candleRef.current = null;
+      emaRef.current = null;
+      wedgeSeriesRef.current = [];
+      priceLinesRef.current = [];
+    };
+  }, [scheduleOverlay]);
+
+  // Price data.
+  const datasetKey = useMemo(
+    () => `${bars.length}|${bars[0]?.ts ?? ""}|${bars[bars.length - 1]?.ts ?? ""}|${bars[0]?.session_date ?? ""}`,
+    [bars]
+  );
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    const candle = candleRef.current;
+    const ema = emaRef.current;
+    if (!chart || !candle || !ema) return;
+
+    candle.setData(
+      bars.map((b) => ({
+        time: barTimeSec(b.ts) as UTCTimestamp,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+      }))
+    );
+    ema.setData(
+      bars
+        .filter((b) => b.ema20 !== null && b.ema20 !== undefined)
+        .map((b) => ({ time: barTimeSec(b.ts) as UTCTimestamp, value: b.ema20 as number }))
+    );
+
+    if (datasetKeyRef.current !== datasetKey) {
+      datasetKeyRef.current = datasetKey;
+      const from = Math.max(0, bars.length - 112);
+      chart.timeScale().setVisibleLogicalRange({ from, to: bars.length + 3 });
+    }
+    scheduleOverlay();
+  }, [bars, datasetKey, scheduleOverlay]);
+
+  // EMA visibility.
+  useEffect(() => {
+    emaRef.current?.applyOptions({ visible: showEma });
+  }, [showEma]);
+
+  // View requests (recent / all).
+  useEffect(() => {
+    if (!viewRequest) return;
+    const chart = chartRef.current;
+    if (!chart || bars.length === 0) return;
+    if (viewRequest.mode === "all") {
+      chart.timeScale().fitContent();
+    } else {
+      const from = Math.max(0, bars.length - 112);
+      chart.timeScale().setVisibleLogicalRange({ from, to: bars.length + 3 });
+    }
+    scheduleOverlay();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewRequest?.token]);
+
+  // Scatter markers (annotations + selected entry marker + optional swings).
+  const applyMarkers = useCallback(() => {
+    const candle = candleRef.current;
+    if (!candle) return;
+    const markers: SeriesMarker<Time>[] = [];
+
+    for (const a of annotations) {
+      const isSel = selected?.id === a.id;
+      const compact = denseView && !isSel;
+      markers.push({
+        time: barTimeSec(a.signal_bar_ts) as UTCTimestamp,
+        position: a.direction === "long" ? "belowBar" : "aboveBar",
+        shape: a.status === "rejected" || a.status === "expired" ? "circle" : a.direction === "long" ? "arrowUp" : "arrowDown",
+        color: markerColor(a),
+        text: compact ? "" : markerText(a, isSel),
+        size: isSel ? 1.35 : compact ? 0.55 : 0.95,
+      });
+    }
+
+    if (selected) {
+      const entryTime = selected.entry_bar_ts;
+      if (entryTime) {
+        const entryPrice = selected.entry_price ?? selected.entry_trigger;
+        markers.push({
+          time: barTimeSec(entryTime) as UTCTimestamp,
+          position: selected.direction === "long" ? "belowBar" : "aboveBar",
+          shape: selected.direction === "long" ? "arrowUp" : "arrowDown",
+          color: C.ink,
+          text: `入场 ${fmtPlainPrice(entryPrice)}`,
+          size: 1.15,
+        });
+      } else {
+        // Not triggered yet: show a small trigger marker on the signal bar.
+        markers.push({
+          time: barTimeSec(selected.signal_bar_ts) as UTCTimestamp,
+          position: selected.direction === "long" ? "belowBar" : "aboveBar",
+          shape: "circle",
+          color: C.ink,
+          text: `触发 ${fmtPlainPrice(selected.entry_trigger)}`,
+          size: 1.0,
+        });
+      }
+    }
+
+    if (showSwings) {
+      for (const p of swingHighs) {
+        markers.push({
+          time: barTimeSec(p.ts) as UTCTimestamp,
+          position: "aboveBar",
+          shape: "circle",
+          color: C.swing,
+          text: "",
+          size: 0.55,
+        });
+      }
+      for (const p of swingLows) {
+        markers.push({
+          time: barTimeSec(p.ts) as UTCTimestamp,
+          position: "belowBar",
+          shape: "circle",
+          color: C.swing,
+          text: "",
+          size: 0.55,
+        });
+      }
+    }
+
+    markers.sort((a, b) => Number(a.time) - Number(b.time));
+    candle.setMarkers(markers);
+    scheduleOverlay();
+  }, [annotations, selected, showSwings, swingHighs, swingLows, denseView, scheduleOverlay]);
+
+  useEffect(() => {
+    applyMarkers();
+  }, [applyMarkers]);
+
+  // Wedge lines as lightweight line series.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    for (const s of wedgeSeriesRef.current) {
+      try {
+        chart.removeSeries(s);
+      } catch {
+        // series may already be removed with chart
+      }
+    }
+    wedgeSeriesRef.current = [];
+    if (!showWedges) return;
+    for (const w of wedges) {
+      if (!w.points || w.points.length < 2) continue;
+      const line = chart.addLineSeries({
+        color: w.type === "WEDGE_BOTTOM" ? "#B2863B" : "#A36D2C",
+        lineWidth: 1 as LineWidth,
+        lineStyle: LineStyle.Dashed,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+        autoscaleInfoProvider: () => null,
+      });
+      line.setData(
+        w.points
+          .map((p) => ({ time: barTimeSec(p.ts) as UTCTimestamp, value: p.price }))
+          .sort((a, b) => Number(a.time) - Number(b.time))
+      );
+      wedgeSeriesRef.current.push(line);
+    }
+    scheduleOverlay();
+  }, [wedges, showWedges, scheduleOverlay]);
+
+  // Selected annotation horizontal price lines.
+  useEffect(() => {
+    const candle = candleRef.current;
+    if (!candle) return;
+    for (const line of priceLinesRef.current) {
+      try {
+        candle.removePriceLine(line);
+      } catch {
+        // ignore
+      }
+    }
+    priceLinesRef.current = [];
+    if (!selected) {
+      scheduleOverlay();
+      return;
+    }
+    const dirColor = selected.direction === "long" ? C.bull : C.bear;
+    const add = (price: number, title: string, color: string, style: LineStyle, width: LineWidth) => {
+      const line = candle.createPriceLine({
+        price,
+        color,
+        lineWidth: width,
+        lineStyle: style,
+        axisLabelVisible: true,
+        title,
+      });
+      priceLinesRef.current.push(line);
+    };
+    add(selected.target_2, `T2 ${fmtPlainPrice(selected.target_2)}`, "#8AA8C2", LineStyle.Dotted, 1);
+    add(selected.target_1, `T1 ${fmtPlainPrice(selected.target_1)}`, C.blue, LineStyle.Dashed, 1);
+    add(selected.entry_trigger, `触发 ${fmtPlainPrice(selected.entry_trigger)}`, dirColor, LineStyle.Dotted, 1);
+    if (selected.entry_price !== null && selected.entry_price !== selected.entry_trigger) {
+      add(selected.entry_price, `入场 ${fmtPlainPrice(selected.entry_price)}`, C.ink, LineStyle.Solid, 2);
+    }
+    add(selected.stop_price, `止损 ${fmtPlainPrice(selected.stop_price)}`, "#8C8578", LineStyle.Dashed, 1);
+    scheduleOverlay();
+  }, [selected, scheduleOverlay]);
+
+  // Pan to selected annotation if it is outside the current viewport.
+  useEffect(() => {
+    if (!selected) return;
+    const chart = chartRef.current;
+    if (!chart) return;
+    const idx = bars.findIndex((b) => b.ts === selected.signal_bar_ts);
+    if (idx < 0) return;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    const span = range ? Math.max(50, range.to - range.from) : 112;
+    const outOfView = !range || idx < range.from + 4 || idx > range.to - 4;
+    if (outOfView) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, idx - span * 0.58),
+        to: Math.min(bars.length, idx + span * 0.42),
+      });
+    }
+    scheduleOverlay();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id]);
+
+  const hoverStyle = hover
+    ? {
+        left: Math.max(8, Math.min(hover.x + 16, (containerRef.current?.clientWidth ?? 800) - 214)),
+        top: Math.max(8, Math.min(hover.y - 12, (containerRef.current?.clientHeight ?? 480) - 104)),
+      }
+    : undefined;
+
+  return (
+    <div className="chart-stage">
+      <div className="chart-canvas" ref={containerRef} />
+      <div className="chart-overlay" aria-hidden="true">
+        {overlay.separators.map((s) => (
+          <div className="session-sep" key={s.key} style={{ left: `${s.x}px` }}>
+            <span>{s.label}</span>
+          </div>
+        ))}
+        {overlay.reward && (
+          <div
+            className="band band-reward"
+            style={{
+              left: `${overlay.reward.left}px`,
+              top: `${overlay.reward.top}px`,
+              width: `${overlay.reward.width}px`,
+              height: `${overlay.reward.height}px`,
+            }}
+          />
+        )}
+        {overlay.risk && (
+          <div
+            className="band band-risk"
+            style={{
+              left: `${overlay.risk.left}px`,
+              top: `${overlay.risk.top}px`,
+              width: `${overlay.risk.width}px`,
+              height: `${overlay.risk.height}px`,
+            }}
+          />
+        )}
+      </div>
+      {hover && (
+        <div className="chart-tooltip" style={hoverStyle}>
+          <div className="tt-head">
+            <span>{fmtShort(hover.bar.ts)}</span>
+            <span className="tt-session">{sessionLabel(hover.bar.session_date)}</span>
+          </div>
+          <div className="tt-grid">
+            <span>开</span><b>{fmtPrice(hover.bar.open)}</b>
+            <span>高</span><b className="up">{fmtPrice(hover.bar.high)}</b>
+            <span>低</span><b className="down">{fmtPrice(hover.bar.low)}</b>
+            <span>收</span><b>{fmtPrice(hover.bar.close)}</b>
+          </div>
+          <div className="tt-foot">
+            {hover.bar.ema20 !== null ? `EMA20 ${fmtPlainPrice(hover.bar.ema20)}` : "未完成 / 预热"}
+            {hover.bar.bar_type_zh ? ` · ${hover.bar.bar_type_zh}` : ""}
+          </div>
+        </div>
+      )}
+      <div className="chart-hint">
+        <span className="hint-dot" />
+        点击 K 线查看 OHLC 并选择信号 K 线；点击标注标记进入审核
+      </div>
+    </div>
+  );
+}
+
+export function annotationStatusText(a: Annotation): string {
+  return `${statusCN(a.status)} · ${directionCN(a.direction)}`;
+}

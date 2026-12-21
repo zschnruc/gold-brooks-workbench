@@ -1,0 +1,836 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ChartPanel from "./components/ChartPanel";
+import QueuePanel, { sortAnnotations } from "./components/QueuePanel";
+import AnnotationDetail from "./components/AnnotationDetail";
+import NewAnnotationModal from "./components/NewAnnotationModal";
+import StatsPanel from "./components/StatsPanel";
+import RulesPanel from "./components/RulesPanel";
+import {
+  AlertIcon,
+  BookIcon,
+  ChartIcon,
+  CloseIcon,
+  DatabaseIcon,
+  DownloadIcon,
+  InfoIcon,
+  PlusIcon,
+  RefreshIcon,
+  SparklesIcon,
+} from "./components/Icons";
+import { api, ApiError, exportUrl } from "./lib/api";
+import {
+  barTimeSec,
+  cycleClass,
+  cycleShort,
+  fmtDateTime,
+  fmtPercent,
+  fmtPrice,
+  fmtShort,
+  sessionLabel,
+  setupShort,
+} from "./lib/format";
+import type {
+  AiJob,
+  Annotation,
+  Bar,
+  DirectionFilter,
+  PublicConfig,
+  Stats,
+  StatusFilter,
+  Summary,
+  Workbench,
+} from "./types";
+
+type Tab = "queue" | "stats" | "rules";
+type Banner = { type: "error" | "info"; message: string } | null;
+type Toast = { type: "success" | "error" | "info"; message: string } | null;
+
+const DEFAULT_STATUS: StatusFilter = "active";
+const DEFAULT_DIRECTION: DirectionFilter = "all";
+const DEFAULT_SETUP = "all";
+
+function errMsg(e: unknown): string {
+  if (e instanceof ApiError) return e.message;
+  if (e instanceof Error) return e.message;
+  return "操作失败，请稍后重试";
+}
+
+function EmptyState({
+  fetching,
+  onFetch,
+  onDemo,
+}: {
+  fetching: boolean;
+  onFetch: () => void;
+  onDemo: () => void;
+}) {
+  return (
+    <div className="empty-state">
+      <div className="empty-copy">
+        <div className="eyebrow">XAUUSD · 5 MIN · AL BROOKS</div>
+        <h2>
+          把三个交易日的黄金 5 分钟图，
+          <br />
+          变成可审核的价格行为标注。
+        </h2>
+        <p>
+          抓取最近 3 个交易日的 XAUUSD 5 分钟 K 线。规则引擎会按
+          <code>pa_analyzer.py</code> 的逻辑识别 H/L 计数、楔形、摆动点与市场周期，并补全触发、止损与目标；你可以逐条确认、修改，或让 AI 做可选点评。
+        </p>
+        <div className="empty-actions">
+          <button className="btn btn-primary btn-lg" onClick={onFetch} disabled={fetching}>
+            <RefreshIcon size={16} className={fetching ? "spin" : ""} />
+            {fetching ? "正在抓取…" : "抓取最近 3 个交易日"}
+          </button>
+          <button className="btn btn-ghost btn-lg" onClick={onDemo} disabled={fetching}>
+            <DatabaseIcon size={16} /> 加载演示数据
+          </button>
+        </div>
+        <div className="empty-steps">
+          <span><i>01</i> 抓取东方财富 122.XAU</span>
+          <span><i>02</i> 规则识别 H/L 与楔形</span>
+          <span><i>03</i> 人工确认 · 可选 AI 点评</span>
+        </div>
+      </div>
+      <div className="empty-art" aria-hidden="true">
+        <div className="empty-art-card">
+          <div className="art-head">
+            <span className="art-dot" />
+            <span>XAUUSD 5M</span>
+            <span className="art-live">DEMO</span>
+          </div>
+          <svg viewBox="0 0 340 220" className="art-svg">
+            <defs>
+              <pattern id="grid" width="34" height="28" patternUnits="userSpaceOnUse">
+                <path d="M 34 0 L 0 0 0 28" fill="none" stroke="#E6DDCC" strokeWidth="0.7" />
+              </pattern>
+            </defs>
+            <rect width="340" height="220" fill="url(#grid)" opacity="0.85" />
+            <path d="M0 168 C40 162 65 140 95 145 S150 120 185 128 S245 90 285 84 S322 62 340 58" fill="none" stroke="#B2863B" strokeWidth="1.4" strokeDasharray="4 4" opacity="0.8" />
+            <g strokeWidth="1.2">
+              <line x1="34" y1="52" x2="34" y2="100" stroke="#C94B3C" /><rect x="28" y="58" width="12" height="30" rx="1.5" fill="#C94B3C" />
+              <line x1="64" y1="42" x2="64" y2="88" stroke="#C94B3C" /><rect x="58" y="48" width="12" height="24" rx="1.5" fill="#C94B3C" />
+              <line x1="94" y1="56" x2="94" y2="104" stroke="#1F8A70" /><rect x="88" y="64" width="12" height="28" rx="1.5" fill="#1F8A70" />
+              <line x1="124" y1="68" x2="124" y2="112" stroke="#1F8A70" /><rect x="118" y="78" width="12" height="22" rx="1.5" fill="#1F8A70" />
+              <line x1="154" y1="48" x2="154" y2="104" stroke="#C94B3C" /><rect x="148" y="62" width="12" height="32" rx="1.5" fill="#C94B3C" />
+              <line x1="184" y1="38" x2="184" y2="90" stroke="#C94B3C" /><rect x="178" y="46" width="12" height="36" rx="1.5" fill="#C94B3C" />
+              <line x1="214" y1="52" x2="214" y2="100" stroke="#1F8A70" /><rect x="208" y="60" width="12" height="24" rx="1.5" fill="#1F8A70" />
+              <line x1="244" y1="60" x2="244" y2="112" stroke="#C94B3C" /><rect x="238" y="70" width="12" height="32" rx="1.5" fill="#C94B3C" />
+              <line x1="274" y1="44" x2="274" y2="96" stroke="#C94B3C" /><rect x="268" y="54" width="12" height="34" rx="1.5" fill="#C94B3C" />
+              <line x1="304" y1="30" x2="304" y2="82" stroke="#C94B3C" /><rect x="298" y="38" width="12" height="34" rx="1.5" fill="#C94B3C" />
+            </g>
+            <line x1="0" y1="116" x2="340" y2="116" stroke="#3B6FA1" strokeWidth="1" strokeDasharray="4 4" opacity="0.65" />
+            <line x1="0" y1="152" x2="340" y2="152" stroke="#8C8578" strokeWidth="1" strokeDasharray="3 4" opacity="0.55" />
+            <g>
+              <rect x="130" y="122" width="72" height="24" rx="12" fill="#FBF1DF" stroke="#DFC28B" />
+              <text x="166" y="138" textAnchor="middle" fontSize="11" fontWeight="700" fill="#8C5B12">H2 · 多</text>
+            </g>
+            <g>
+              <rect x="244" y="184" width="74" height="22" rx="11" fill="#F2E6CE" stroke="#D8BD8E" />
+              <text x="281" y="199" textAnchor="middle" fontSize="10" fontWeight="600" fill="#7A5A25">触发 3648.51</text>
+            </g>
+          </svg>
+          <div className="art-foot">
+            <span><i className="legend-dot pending" /> 规则待审</span>
+            <span><i className="legend-dot confirmed" /> 已确认</span>
+            <span><i className="legend-line gold" /> EMA20</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PriceHeader({ summary, bars, config }: { summary: Summary; bars: Bar[]; config?: PublicConfig }) {
+  const lastSession = summary.sessions[summary.sessions.length - 1];
+  const sessionBars = bars.filter((b) => b.session_date === lastSession);
+  const firstOpen = sessionBars[0]?.open ?? bars[0]?.open ?? summary.last_price ?? 0;
+  const lastClose = summary.last_price ?? bars[bars.length - 1]?.close ?? firstOpen;
+  const change = lastClose - firstOpen;
+  const pct = firstOpen > 0 ? change / firstOpen : 0;
+  const cycle = summary.latest_market_cycle;
+  const up = change >= 0;
+  return (
+    <div className="price-head">
+      <div className="price-title-row">
+        <h2 className="symbol-title">XAUUSD</h2>
+        <span className="tf-badge">5M</span>
+        <span className="symbol-sub">现货黄金 / 美元</span>
+      </div>
+      <div className="price-row">
+        <span className={`last-price ${up ? "up" : "down"}`}>{fmtPrice(lastClose)}</span>
+        <span className={`day-change ${up ? "up" : "down"}`}>
+          {up ? "+" : ""}
+          {change.toFixed(2)} ({fmtPercent(pct, 2)})
+        </span>
+        <span className={`cycle-badge ${cycleClass(cycle)}`} title="按最近 15 根 K 线相对 EMA20 的强弱计算">
+          <i />
+          {cycleShort(cycle)}
+        </span>
+      </div>
+      {config && (
+        <div className="price-meta">
+          规则 {config.analyzer_version} · 触发窗口 {config.entry_valid_bars} 根 · T1 {config.target_r}R / T2 {config.target2_r}R
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Toggle({ active, label, onClick, title }: { active: boolean; label: string; onClick: () => void; title?: string }) {
+  return (
+    <button type="button" className={`toggle ${active ? "active" : ""}`} onClick={onClick} title={title} aria-pressed={active}>
+      <span className="toggle-dot" />
+      {label}
+    </button>
+  );
+}
+
+function App() {
+  const [wb, setWb] = useState<Workbench | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [fetching, setFetching] = useState(false);
+  const [banner, setBanner] = useState<Banner>(null);
+  const [tab, setTab] = useState<Tab>("queue");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(DEFAULT_STATUS);
+  const [directionFilter, setDirectionFilter] = useState<DirectionFilter>(DEFAULT_DIRECTION);
+  const [setupFilter, setSetupFilter] = useState<string>(DEFAULT_SETUP);
+  const [showEma, setShowEma] = useState(true);
+  const [showSwings, setShowSwings] = useState(false);
+  const [showWedges, setShowWedges] = useState(true);
+  const [viewRequest, setViewRequest] = useState<{ mode: "recent" | "all"; token: number } | null>(null);
+  const [clickedBar, setClickedBar] = useState<Bar | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalBar, setModalBar] = useState<Bar | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast>(null);
+  const [aiJob, setAiJob] = useState<AiJob | null>(null);
+  const [demoLoading, setDemoLoading] = useState(false);
+  const toastTimer = useRef<number | null>(null);
+
+  const showToast = useCallback((t: Toast) => {
+    setToast(t);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    if (t) toastTimer.current = window.setTimeout(() => setToast(null), t.type === "error" ? 6000 : 3400);
+  }, []);
+
+  const reloadWorkbench = useCallback(async (keepSelected?: number | null) => {
+    const data = await api.workbench();
+    setWb(data);
+    if (keepSelected !== undefined) {
+      setSelectedId(keepSelected && data.annotations.some((a) => a.id === keepSelected) ? keepSelected : null);
+    }
+    return data;
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const data = await api.workbench();
+        if (!alive) return;
+        setWb(data);
+      } catch (e) {
+        if (!alive) return;
+        setLoadError(errMsg(e));
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Poll AI batch job.
+  useEffect(() => {
+    if (!aiJob || (aiJob.status !== "queued" && aiJob.status !== "running")) return;
+    let alive = true;
+    const jobId = aiJob.id;
+    const timer = window.setInterval(async () => {
+      try {
+        const job = await api.getAiJob(jobId);
+        if (!alive) return;
+        setAiJob(job);
+        if (job.status === "completed" || job.status === "partial_failed" || job.status === "failed") {
+          window.clearInterval(timer);
+          await reloadWorkbench();
+          if (job.status === "completed") showToast({ type: "success", message: `AI 点评完成：${job.completed}/${job.total} 条` });
+          else if (job.status === "partial_failed") showToast({ type: "info", message: `AI 点评完成 ${job.completed} 条，失败 ${job.failed} 条` });
+          else showToast({ type: "error", message: `AI 任务失败：${job.error_message || "未知错误"}` });
+        }
+      } catch (e) {
+        if (!alive) return;
+        window.clearInterval(timer);
+        showToast({ type: "error", message: errMsg(e) });
+      }
+    }, 900);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [aiJob?.id, aiJob?.status, reloadWorkbench, showToast]);
+
+  const afterDataLoaded = useCallback(
+    (data: Workbench, opts: { demo?: boolean; cached?: boolean } = {}) => {
+      setWb(data);
+      setLoadError(null);
+      setSelectedId(null);
+      setClickedBar(null);
+      setModalOpen(false);
+      setAiJob(null);
+      setTab("queue");
+      setStatusFilter(DEFAULT_STATUS);
+      setDirectionFilter(DEFAULT_DIRECTION);
+      setSetupFilter(DEFAULT_SETUP);
+      setViewRequest({ mode: "recent", token: Date.now() });
+      const n = data.annotations.length;
+      if (opts.demo) {
+        setBanner({ type: "info", message: "当前加载的是合成演示数据（source=demo），仅用于体验工作台与规则标注，不代表真实黄金行情。" });
+        showToast({ type: "success", message: `演示数据已加载：${data.summary.bar_count} 根 K 线，${n} 条规则标注` });
+      } else if (opts.cached) {
+        setBanner({ type: "info", message: `实时接口暂不可用，已回退到本地缓存（抓取时间 ${fmtDateTime(data.summary.fetched_at)}）。` });
+        showToast({ type: "info", message: `已使用缓存数据：${data.summary.bar_count} 根 K 线，${n} 条规则标注` });
+      } else {
+        setBanner(null);
+        showToast({ type: "success", message: `已抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注` });
+      }
+    },
+    [showToast]
+  );
+
+  const handleFetch = useCallback(async () => {
+    if (fetching) return;
+    setFetching(true);
+    setBanner(null);
+    try {
+      const data = await api.fetchData(3, false);
+      afterDataLoaded(data, { cached: Boolean(data.ingest?.from_cache) });
+    } catch (e) {
+      const msg = errMsg(e);
+      setBanner({ type: "error", message: msg });
+      showToast({ type: "error", message: "抓取数据失败，请查看提示" });
+    } finally {
+      setFetching(false);
+    }
+  }, [fetching, afterDataLoaded, showToast]);
+
+  const handleDemo = useCallback(async () => {
+    if (fetching || demoLoading) return;
+    setDemoLoading(true);
+    setBanner(null);
+    try {
+      const data = await api.loadDemo();
+      afterDataLoaded(data, { demo: true });
+    } catch (e) {
+      const msg = errMsg(e);
+      setBanner({ type: "error", message: msg });
+      showToast({ type: "error", message: "加载演示数据失败" });
+    } finally {
+      setDemoLoading(false);
+    }
+  }, [fetching, demoLoading, afterDataLoaded, showToast]);
+
+  const stats: Stats | null = wb?.stats ?? null;
+  const annotations = wb?.annotations ?? [];
+  const bars = wb?.bars ?? [];
+
+  const setupOptions = useMemo(() => {
+    const set = new Set<string>();
+    annotations.forEach((a) => set.add(a.setup_code));
+    return Array.from(set).sort((a, b) => {
+      const order = (s: string) => (s.startsWith("H") ? 0 : s.startsWith("L") ? 1 : s.startsWith("WEDGE") ? 2 : 3);
+      return order(a) - order(b) || a.localeCompare(b);
+    });
+  }, [annotations]);
+
+  const visibleAnnotations = useMemo(() => {
+    let list = annotations;
+    if (statusFilter === "active") list = list.filter((a) => a.status === "pending" || a.status === "confirmed");
+    else if (statusFilter !== "all") list = list.filter((a) => a.status === statusFilter);
+    if (directionFilter !== "all") list = list.filter((a) => a.direction === directionFilter);
+    if (setupFilter !== "all") list = list.filter((a) => a.setup_code === setupFilter);
+    return sortAnnotations(list);
+  }, [annotations, statusFilter, directionFilter, setupFilter]);
+
+  const selected = useMemo(() => annotations.find((a) => a.id === selectedId) ?? null, [annotations, selectedId]);
+
+  useEffect(() => {
+    if (selectedId !== null && wb?.has_data && !visibleAnnotations.some((a) => a.id === selectedId)) {
+      setSelectedId(null);
+    }
+  }, [visibleAnnotations, selectedId, wb?.has_data]);
+
+  const pendingAll = useMemo(() => annotations.filter((a) => a.status === "pending"), [annotations]);
+  const nextPending = useMemo(() => {
+    const rest = pendingAll.filter((a) => a.id !== selectedId);
+    return sortAnnotations(rest)[0] ?? null;
+  }, [pendingAll, selectedId]);
+
+  const filtersActive =
+    statusFilter !== DEFAULT_STATUS || directionFilter !== DEFAULT_DIRECTION || setupFilter !== DEFAULT_SETUP;
+
+  const resetFilters = () => {
+    setStatusFilter(DEFAULT_STATUS);
+    setDirectionFilter(DEFAULT_DIRECTION);
+    setSetupFilter(DEFAULT_SETUP);
+  };
+
+  const lastCompleteBar = useMemo(() => {
+    for (let i = bars.length - 1; i >= 0; i--) {
+      if (bars[i].is_complete) return bars[i];
+    }
+    return null;
+  }, [bars]);
+
+  const openNewModal = () => {
+    const bar = clickedBar && clickedBar.is_complete ? clickedBar : lastCompleteBar;
+    if (!bar) {
+      showToast({ type: "error", message: "当前没有完整 K 线，无法新增标注" });
+      return;
+    }
+    setModalBar(bar);
+    setModalOpen(true);
+  };
+
+  const handlePatch = useCallback(
+    async (payload: Record<string, unknown>) => {
+      if (!selected) return;
+      setBusyAction("patch");
+      try {
+        await api.patchAnnotation(selected.id, payload);
+        await reloadWorkbench(selected.id);
+        if (payload.status === "confirmed") showToast({ type: "success", message: "已确认标注" });
+        else if (payload.status === "rejected") showToast({ type: "success", message: "已驳回标注" });
+        else if (payload.status === "pending") showToast({ type: "success", message: "已重新打开为待审核" });
+        else showToast({ type: "success", message: "修改已保存" });
+      } catch (e) {
+        const msg = errMsg(e);
+        showToast({ type: "error", message: msg });
+        try {
+          await reloadWorkbench(selected.id);
+        } catch {
+          // ignore refresh failure; original error toast remains
+        }
+        throw e;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [selected, reloadWorkbench, showToast]
+  );
+
+  const handleAiReview = useCallback(async () => {
+    if (!selected || busyAction) return;
+    setBusyAction("ai");
+    try {
+      await api.aiReview(selected.id);
+      await reloadWorkbench(selected.id);
+      showToast({ type: "success", message: "AI 点评已更新" });
+    } catch (e) {
+      const msg = errMsg(e);
+      showToast({ type: "error", message: msg });
+      try {
+        await reloadWorkbench(selected.id);
+      } catch {
+        // ignore
+      }
+      throw e;
+    } finally {
+      setBusyAction(null);
+    }
+  }, [selected, busyAction, reloadWorkbench, showToast]);
+
+  const handleBatchAi = useCallback(async () => {
+    if (busyAction === "batch-ai") return;
+    const pending = sortAnnotations(annotations.filter((a) => a.status === "pending")).slice(0, 20);
+    if (pending.length === 0) {
+      showToast({ type: "info", message: "没有待审核标注可点评" });
+      return;
+    }
+    setBusyAction("batch-ai");
+    try {
+      const job = await api.createAiJob({ annotation_ids: pending.map((a) => a.id), limit: 20 });
+      setAiJob(job);
+      showToast({ type: "info", message: `已创建 AI 点评任务（${job.total} 条）` });
+    } catch (e) {
+      showToast({ type: "error", message: errMsg(e) });
+    } finally {
+      setBusyAction(null);
+    }
+  }, [annotations, busyAction, showToast]);
+
+  const handleCreate = useCallback(
+    async (payload: Record<string, unknown>): Promise<Annotation> => {
+      setBusyAction("create");
+      try {
+        const ann = await api.createAnnotation(payload);
+        const data = await api.workbench();
+        setWb(data);
+        setModalOpen(false);
+        setSelectedId(ann.id);
+        setTab("queue");
+        setClickedBar(null);
+        showToast({ type: "success", message: "手动标注已创建" });
+        return ann;
+      } catch (e) {
+        showToast({ type: "error", message: errMsg(e) });
+        throw e;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [showToast]
+  );
+
+  const handleNextPending = () => {
+    if (nextPending) {
+      setSelectedId(nextPending.id);
+      setTab("queue");
+    }
+  };
+
+  const handleSelectAnnotation = useCallback((id: number | null) => {
+    setSelectedId(id);
+    if (id !== null) setTab("queue");
+  }, []);
+
+  const hasData = Boolean(wb?.has_data && bars.length > 0);
+  const summary = wb?.summary;
+  const aiConfigured = Boolean(wb?.ai.configured);
+
+  const dateRange = summary && summary.sessions.length > 0
+    ? `${summary.sessions[0]} → ${summary.sessions[summary.sessions.length - 1]}`
+    : "等待数据";
+
+  const dataSourceChip = summary?.is_demo ? (
+    <span className="source-chip demo" title="合成演示数据，不代表真实行情">
+      <i /> 演示数据
+    </span>
+  ) : summary?.source === "eastmoney" ? (
+    <span className="source-chip" title="东方财富历史 K 线接口 · secid=122.XAU">
+      <i /> 东方财富 · 122.XAU
+    </span>
+  ) : null;
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" width="36" height="36">
+              <rect width="40" height="40" rx="11" fill="#1D1B18" />
+              <path d="M11 24V15M11 10v3M11 26v4" stroke="#D3AE6C" strokeWidth="2" strokeLinecap="round" />
+              <rect x="8" y="15" width="6" height="9" rx="1.5" fill="#D3AE6C" />
+              <path d="M20 29V18M20 12v3M20 31v2" stroke="#D3AE6C" strokeWidth="2" strokeLinecap="round" />
+              <rect x="17" y="18" width="6" height="11" rx="1.5" fill="#D3AE6C" />
+              <path d="M29 22V11M29 7v2M29 24v4" stroke="#F4E7CD" strokeWidth="2" strokeLinecap="round" />
+              <rect x="26" y="11" width="6" height="11" rx="1.5" fill="#F4E7CD" />
+            </svg>
+          </div>
+          <div className="brand-text">
+            <div className="brand-name">GOLD PA</div>
+            <div className="brand-sub">黄金 5 分钟 · 价格行为工作台</div>
+          </div>
+        </div>
+
+        <div className="topbar-center">
+          {hasData && summary ? (
+            <>
+              <div className="date-chip">
+                <span className="date-dot" />
+                <b>{summary.sessions[summary.sessions.length - 1]}</b>
+                <span className="date-range">前 {summary.sessions.length} 个交易日</span>
+                <span className="date-full" title={`${summary.sessions[0]} → ${summary.sessions[summary.sessions.length - 1]}`}>
+                  {dateRange}
+                </span>
+              </div>
+              {dataSourceChip}
+              <span className="top-bars">{summary.bar_count} 根 5M</span>
+            </>
+          ) : (
+            <span className="top-empty-hint">等待数据 · 3 个交易日 · 5 分钟</span>
+          )}
+        </div>
+
+        <div className="topbar-actions">
+          <span
+            className={`ai-chip ${aiConfigured ? "on" : "off"}`}
+            title={
+              aiConfigured
+                ? `AI 点评已配置：${wb?.ai.model || "LLM"}${wb?.ai.base_url_host ? ` @ ${wb?.ai.base_url_host}` : ""}`
+                : "未配置大模型（可选）。在项目根目录 .env 中设置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL 后重启后端即可启用。"
+            }
+          >
+            <i />
+            {aiConfigured ? `AI 已配置${wb?.ai.model ? ` · ${wb.ai.model}` : ""}` : "AI 可选 · 未配置"}
+          </span>
+          <button className="btn btn-primary" onClick={handleFetch} disabled={fetching}>
+            <RefreshIcon size={15} className={fetching ? "spin" : ""} />
+            {fetching ? "抓取中…" : "抓取数据"}
+          </button>
+        </div>
+      </header>
+
+      {fetching && <div className="top-progress" />}
+
+      <main className={`workspace ${hasData ? "" : "workspace-empty"}`}>
+        <section className="chart-card">
+          {banner && (
+            <div className={`data-banner ${banner.type}`}>
+              <div className="data-banner-main">
+                {banner.type === "error" ? <AlertIcon size={16} /> : <InfoIcon size={16} />}
+                <span>{banner.message}</span>
+              </div>
+              <div className="data-banner-actions">
+                {banner.type === "error" && (
+                  <>
+                    <button className="btn btn-sm btn-ghost" onClick={handleFetch} disabled={fetching}>
+                      重试抓取
+                    </button>
+                    <button className="btn btn-sm btn-ghost" onClick={handleDemo} disabled={demoLoading}>
+                      加载演示数据
+                    </button>
+                  </>
+                )}
+                <button className="icon-btn small" onClick={() => setBanner(null)} aria-label="关闭提示">
+                  <CloseIcon size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="loading-state">
+              <div className="loader" />
+              <div>
+                <b>正在载入工作台</b>
+                <p>读取本地规则分析结果与标注…</p>
+              </div>
+            </div>
+          ) : loadError ? (
+            <div className="loading-state error-state">
+              <AlertIcon size={26} />
+              <div>
+                <b>无法载入工作台</b>
+                <p>{loadError}</p>
+                <button className="btn btn-primary btn-sm" onClick={() => window.location.reload()}>
+                  重新载入
+                </button>
+              </div>
+            </div>
+          ) : !hasData || !summary ? (
+            <EmptyState fetching={fetching || demoLoading} onFetch={handleFetch} onDemo={handleDemo} />
+          ) : (
+            <>
+              <div className="chart-header">
+                <PriceHeader summary={summary} bars={bars} config={wb?.config} />
+                <div className="chart-header-actions">
+                  <button className="btn btn-ghost btn-sm" onClick={openNewModal} title="以选中的 K 线为信号 K 线，手动新增一条标注">
+                    <PlusIcon size={14} /> 新增标注
+                  </button>
+                  <div className="export-group">
+                    <a className="btn btn-ghost btn-sm" href={exportUrl("json")} title="导出全部标注与数据摘要为 JSON">
+                      <DownloadIcon size={14} /> JSON
+                    </a>
+                    <a className="btn btn-ghost btn-sm" href={exportUrl("csv")} title="导出标注表格为 CSV（UTF-8 BOM）">
+                      <DownloadIcon size={14} /> CSV
+                    </a>
+                  </div>
+                  <button
+                    className="icon-btn"
+                    onClick={() => setViewRequest({ mode: "recent", token: Date.now() })}
+                    title="回到最近约 112 根 K 线"
+                    aria-label="回到最近视图"
+                  >
+                    <ChartIcon size={16} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    onClick={() => setViewRequest({ mode: "all", token: Date.now() })}
+                    title="查看三个交易日的全部 K 线"
+                    aria-label="查看全部 K 线"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div className="filter-bar">
+                <div className="filters-left">
+                  <label className="filter-select">
+                    <span>状态</span>
+                    <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}>
+                      <option value="active">活跃（待审 + 已确认）</option>
+                      <option value="pending">待审核</option>
+                      <option value="confirmed">已确认</option>
+                      <option value="rejected">已驳回</option>
+                      <option value="expired">已过期</option>
+                      <option value="all">全部</option>
+                    </select>
+                  </label>
+                  <label className="filter-select">
+                    <span>方向</span>
+                    <select value={directionFilter} onChange={(e) => setDirectionFilter(e.target.value as DirectionFilter)}>
+                      <option value="all">全部</option>
+                      <option value="long">做多</option>
+                      <option value="short">做空</option>
+                    </select>
+                  </label>
+                  <label className="filter-select">
+                    <span>结构</span>
+                    <select value={setupFilter} onChange={(e) => setSetupFilter(e.target.value)}>
+                      <option value="all">全部结构</option>
+                      {setupOptions.map((code) => (
+                        <option key={code} value={code}>
+                          {setupShort(code)} ({code})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {filtersActive && (
+                    <button className="link-btn reset-link" onClick={resetFilters}>
+                      重置
+                    </button>
+                  )}
+                </div>
+                <div className="filters-right">
+                  <Toggle active={showEma} label="EMA20" onClick={() => setShowEma((v) => !v)} title="显示/隐藏 EMA20" />
+                  <Toggle active={showSwings} label="摆动点" onClick={() => setShowSwings((v) => !v)} title="显示/隐藏左右各 3 根确认的摆动高低点" />
+                  <Toggle active={showWedges} label="楔形" onClick={() => setShowWedges((v) => !v)} title="显示/隐藏楔形三点连线" />
+                </div>
+              </div>
+
+              <ChartPanel
+                bars={bars}
+                swingHighs={wb?.swing_highs ?? []}
+                swingLows={wb?.swing_lows ?? []}
+                wedges={wb?.wedges ?? []}
+                annotations={visibleAnnotations}
+                selected={selected}
+                showEma={showEma}
+                showSwings={showSwings}
+                showWedges={showWedges}
+                viewRequest={viewRequest}
+                onSelectAnnotation={handleSelectAnnotation}
+                onBarClick={(bar) => setClickedBar(bar)}
+              />
+
+              <div className="chart-footer">
+                <div className="chart-footer-left">
+                  <span className="legend-item"><i className="legend-dot pending" /> 待审核</span>
+                  <span className="legend-item"><i className="legend-dot confirmed" /> 已确认</span>
+                  <span className="legend-item"><i className="legend-dot rejected" /> 已驳回 / 过期</span>
+                  <span className="legend-item"><i className="legend-line gold" /> EMA20</span>
+                  <span className="legend-item"><i className="legend-line dashed" /> 楔形连接</span>
+                </div>
+                <div className="chart-footer-right">
+                  {clickedBar ? (
+                    <span className="clicked-bar-chip" title="新增标注时默认使用这根 K 线作为信号 K 线">
+                      已选 K 线 <b>{fmtShort(clickedBar.ts)}</b> · 高 {fmtPrice(clickedBar.high)} / 低 {fmtPrice(clickedBar.low)}
+                    </span>
+                  ) : (
+                    <span className="muted-small">点击 K 线可选择信号 K 线</span>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+
+        {hasData && wb && summary && (
+          <aside className="side-panel">
+            <div className="side-tabs" role="tablist">
+              <button className={`side-tab ${tab === "queue" ? "active" : ""}`} onClick={() => setTab("queue")} role="tab" aria-selected={tab === "queue"}>
+                审核队列
+                <span className="tab-count">{pendingAll.length}</span>
+              </button>
+              <button className={`side-tab ${tab === "stats" ? "active" : ""}`} onClick={() => setTab("stats")} role="tab" aria-selected={tab === "stats"}>
+                复盘统计
+              </button>
+              <button className={`side-tab ${tab === "rules" ? "active" : ""}`} onClick={() => setTab("rules")} role="tab" aria-selected={tab === "rules"}>
+                规则说明
+              </button>
+            </div>
+            <div className="side-body">
+              {tab === "queue" &&
+                (selected ? (
+                  <AnnotationDetail
+                    annotation={selected}
+                    aiConfigured={aiConfigured}
+                    busy={busyAction !== null}
+                    hasNextPending={Boolean(nextPending)}
+                    onBack={() => setSelectedId(null)}
+                    onNextPending={handleNextPending}
+                    onPatch={handlePatch}
+                    onAiReview={handleAiReview}
+                  />
+                ) : (
+                  <QueuePanel
+                    annotations={visibleAnnotations}
+                    totalCount={annotations.length}
+                    pendingCount={pendingAll.length}
+                    aiConfigured={aiConfigured}
+                    aiJob={aiJob}
+                    filtersActive={filtersActive}
+                    onSelect={(id) => setSelectedId(id)}
+                    onBatchAi={handleBatchAi}
+                    onResetFilters={resetFilters}
+                    onNewAnnotation={openNewModal}
+                  />
+                ))}
+              {tab === "stats" && stats && <StatsPanel stats={stats} />}
+              {tab === "rules" && <RulesPanel config={wb.config} />}
+            </div>
+          </aside>
+        )}
+      </main>
+
+      <footer className="app-footer">
+        <span className="footer-warning">仅供学习与复盘，不构成投资建议</span>
+        <span className="footer-meta">
+          {summary ? (
+            <>
+              {summary.is_demo ? "合成演示数据" : "东方财富 122.XAU"} · 数据指纹 {summary.data_hash_short || "—"} ·{" "}
+              {summary.fetched_at ? `抓取于 ${fmtShort(summary.fetched_at)}` : "—"}
+              {summary.intraday_gap_count > 0 ? ` · 盘内缺口 ${summary.intraday_gap_count}` : ""}
+            </>
+          ) : (
+            "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
+          )}
+        </span>
+        <span className="footer-right">Gold Brooks Workbench v0.2</span>
+      </footer>
+
+      <NewAnnotationModal
+        open={modalOpen}
+        signalBar={modalBar}
+        busy={busyAction === "create"}
+        onClose={() => setModalOpen(false)}
+        onCreate={handleCreate}
+      />
+
+      {toast && (
+        <div className={`toast ${toast.type}`} role="status">
+          {toast.type === "success" ? (
+            <span className="toast-icon">✓</span>
+          ) : toast.type === "error" ? (
+            <AlertIcon size={15} />
+          ) : (
+            <InfoIcon size={15} />
+          )}
+          <span>{toast.message}</span>
+          <button className="toast-close" onClick={() => setToast(null)} aria-label="关闭">
+            <CloseIcon size={13} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
