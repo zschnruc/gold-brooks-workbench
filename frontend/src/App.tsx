@@ -242,7 +242,7 @@ function App() {
   }, []);
 
   const afterDataLoaded = useCallback(
-    (data: Workbench, opts: { demo?: boolean; cached?: boolean } = {}) => {
+    (data: Workbench, opts: { demo?: boolean; cached?: boolean; fallback?: boolean } = {}) => {
       setWb(data);
       setLoadError(null);
       setSelectedId(null);
@@ -257,6 +257,12 @@ function App() {
       if (opts.demo) {
         setBanner({ type: "info", message: "当前加载的是合成演示数据（source=demo），仅用于体验工作台与规则标注，不代表真实黄金行情。" });
         showToast({ type: "success", message: `演示数据已加载：${data.summary.bar_count} 根 K 线，${n} 条规则标注` });
+      } else if (opts.fallback) {
+        setBanner({
+          type: "info",
+          message: `东方财富接口当前不可达，本次已自动改用备用数据源 CNBC 现货黄金（XAU=）的 5 分钟 K 线，仍按北京时间自然日分析。`,
+        });
+        showToast({ type: "success", message: `已通过 CNBC 备用源抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注` });
       } else if (opts.cached) {
         setBanner({ type: "info", message: `实时接口暂不可用，已回退到本地缓存（抓取时间 ${fmtDateTime(data.summary.fetched_at)}）。` });
         showToast({ type: "info", message: `已使用缓存数据：${data.summary.bar_count} 根 K 线，${n} 条规则标注` });
@@ -274,7 +280,10 @@ function App() {
     setBanner(null);
     try {
       const data = await api.fetchData(3, false);
-      afterDataLoaded(data, { cached: Boolean(data.ingest?.from_cache) });
+      afterDataLoaded(data, {
+        cached: Boolean(data.ingest?.from_cache),
+        fallback: data.summary.source === "cnbc",
+      });
     } catch (e) {
       const msg = errMsg(e);
       setBanner({ type: "error", message: msg });
@@ -438,6 +447,10 @@ function App() {
   ) : summary?.source === "eastmoney" ? (
     <span className="source-chip" title="东方财富历史 K 线接口 · secid=122.XAU">
       <i /> 东方财富 · 122.XAU
+    </span>
+  ) : summary?.source === "cnbc" ? (
+    <span className="source-chip fallback" title="东方财富接口不可达时的备用源：CNBC 现货黄金 XAU= 5 分钟 K 线">
+      <i /> CNBC 备用源 · XAU=
     </span>
   ) : null;
 
@@ -719,7 +732,12 @@ function App() {
         <span className="footer-meta">
           {summary ? (
             <>
-              {summary.is_demo ? "合成演示数据" : "东方财富 122.XAU"} · 数据指纹 {summary.data_hash_short || "—"} ·{" "}
+              {summary.is_demo
+                ? "合成演示数据"
+                : summary.source === "cnbc"
+                  ? "CNBC 备用源 XAU="
+                  : "东方财富 122.XAU"}{" "}
+              · 数据指纹 {summary.data_hash_short || "—"} ·{" "}
               {summary.fetched_at ? `抓取于 ${fmtShort(summary.fetched_at)}` : "—"}
               {summary.intraday_gap_count > 0 ? ` · 盘内缺口 ${summary.intraday_gap_count}` : ""}
             </>

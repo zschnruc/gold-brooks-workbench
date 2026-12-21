@@ -74,7 +74,7 @@ export default function RulesPanel({ config }: Props) {
 
       <div className="rules-footnote">
         <span>仅供学习与复盘，不构成投资建议。</span>
-        <span>交易日按北京时间自然日（00:00–24:00）切分；显示时间为北京时间。</span>
+        <span>交易日按北京时间自然日（00:00–24:00）切分；行情优先东方财富，不可达时自动回退 CNBC 现货黄金（XAU=）。</span>
       </div>
     </div>
   );

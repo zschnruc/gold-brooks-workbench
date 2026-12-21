@@ -12,7 +12,8 @@ from pydantic import BaseModel, Field
 
 from .config import get_settings
 from .db import get_conn, init_db
-from .providers.eastmoney import DataFetchError, fetch_raw_klines
+from .providers.eastmoney import DataFetchError
+from .providers.market_data import fetch_market_data
 from .services.annotation_engine import AnnotationValidationError
 from .services.export import export_csv, export_json
 from .services.workbench_service import (
@@ -127,10 +128,10 @@ def health() -> dict[str, Any]:
 @app.post("/api/data/fetch")
 def data_fetch(req: FetchRequest) -> dict[str, Any]:
     settings = get_settings()
-    raw_rows, meta = fetch_raw_klines(settings, force_refresh=req.force_refresh)
+    raw_rows, meta = fetch_market_data(settings, force_refresh=req.force_refresh)
     return ingest_raw_rows(
         raw_rows,
-        "eastmoney",
+        meta.get("source") or "eastmoney",
         settings=settings,
         from_cache=bool(meta.get("from_cache")),
         fetched_at=meta.get("fetched_at"),

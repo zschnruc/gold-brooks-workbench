@@ -131,14 +131,17 @@ def test_manual_refresh_fetches_and_reanalyzes(client, monkeypatch):
         return (
             generate_demo_raw_rows(),
             {
+                "source": "eastmoney",
+                "fallback": False,
                 "from_cache": False,
                 "fetched_at": "2026-12-21T12:00:00Z",
                 "meta": {"name": "黄金/美元"},
                 "errors": [],
+                "primary_errors": [],
             },
         )
 
-    monkeypatch.setattr("app.main.fetch_raw_klines", fake_fetch)
+    monkeypatch.setattr("app.main.fetch_market_data", fake_fetch)
     wb = client.post("/api/data/fetch", json={"days": 3, "force_refresh": True})
     assert wb.status_code == 200, wb.text
     data = wb.json()
@@ -150,3 +153,32 @@ def test_manual_refresh_fetches_and_reanalyzes(client, monkeypatch):
     assert data["summary"]["bar_count"] > 600
     assert data["ingest"]["from_cache"] is False
     assert len(data["annotations"]) > 10
+
+
+def test_manual_refresh_falls_back_to_cnbc_source(client, monkeypatch):
+    from app.services.demo_data import generate_demo_raw_rows
+
+    def fake_fetch(settings, force_refresh=False):
+        return (
+            generate_demo_raw_rows(),
+            {
+                "source": "cnbc",
+                "fallback": True,
+                "from_cache": False,
+                "fetched_at": "2026-12-21T12:00:00Z",
+                "meta": {"code": "XAU=", "name": "Gold / US Dollar Spot", "provider": "CNBC"},
+                "errors": ["东方财富主源失败（DATA_FETCH_FAILED）：Empty reply from server"],
+                "primary_errors": ["Empty reply from server"],
+            },
+        )
+
+    monkeypatch.setattr("app.main.fetch_market_data", fake_fetch)
+    r = client.post("/api/data/fetch", json={"days": 3, "force_refresh": True})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["summary"]["source"] == "cnbc"
+    assert data["summary"]["is_demo"] is False
+    assert data["ingest"]["source"] == "cnbc"
+    assert data["ingest"]["fetch_errors"]
+    assert data["summary"]["sessions"] == ["2026-12-17", "2026-12-18", "2026-12-21"]
+    assert client.get("/api/health").json()["data_source"] == "cnbc"
