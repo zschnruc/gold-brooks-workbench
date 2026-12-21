@@ -21,8 +21,10 @@ RESAMPLED_CACHE_FILE = "eastmoney_122_XAU_5m_resampled.json"
 
 # Backoff (seconds) after a successful request that returned nothing new.
 NO_CHANGE_BACKOFF = (300, 900, 1800)
-# Backoff (seconds) after a failed Eastmoney request.
-FAILURE_BACKOFF = (60, 120, 240, 480, 600)
+# Backoff (seconds) after a failed Eastmoney request. Measured rate-limit
+# windows last ~15+ minutes (empty response on every edge IP), so start at
+# 3 minutes to avoid pointless probes.
+FAILURE_BACKOFF = (180, 600, 900, 1200, 1800)
 # A trends2 catch-up is only attempted when the local newest bar is this stale.
 STALE_CATCHUP_MINUTES = 30
 MIN_DELTA_LMT = 6

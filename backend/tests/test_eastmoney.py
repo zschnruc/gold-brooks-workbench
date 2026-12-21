@@ -241,23 +241,23 @@ def test_incremental_failure_returns_local_store_and_backs_off(monkeypatch, tmp_
     assert meta["cache_reason"] == "network_error"
     assert meta["meta"]["fetch_mode"] == "local_cache"
     assert meta["meta"]["sync_mode"] == "local_only"
-    assert meta["meta"]["retry_after_seconds"] == 60
+    assert meta["meta"]["retry_after_seconds"] == 180
     assert len(rows) == 3 and rows[-1]["time"] == "2026-12-21 09:10"
     assert any("增量请求" in e for e in meta["errors"])
     store = em._read_store_file(tmp_path / em.STORE_FILE)
     assert store["failure_streak"] == 1
     assert store["rows"][-1]["time"] == "2026-12-21 09:10"
 
-    # Within the 60s failure backoff: no request at all.
+    # Within the 180s failure backoff: no request at all.
     _, meta2 = em.fetch_raw_klines(settings, now=_bj_now(9, 17, 30))
     assert len(calls) == 2
     assert meta2["from_cache"] is True and meta2["cache_reason"] == "network_error"
     assert "退避" in meta2["meta"]["note"]
 
     # After the backoff expires: one retry, failure streak grows, backoff widens.
-    _, meta3 = em.fetch_raw_klines(settings, now=_bj_now(9, 19))
+    _, meta3 = em.fetch_raw_klines(settings, now=_bj_now(9, 21))
     assert len(calls) == 3
-    assert meta3["meta"]["retry_after_seconds"] == 120
+    assert meta3["meta"]["retry_after_seconds"] == 600
     assert em._read_store_file(tmp_path / em.STORE_FILE)["failure_streak"] == 2
 
 
