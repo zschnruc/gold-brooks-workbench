@@ -242,7 +242,7 @@ function App() {
   }, []);
 
   const afterDataLoaded = useCallback(
-    (data: Workbench, opts: { demo?: boolean; cached?: boolean; fallback?: boolean } = {}) => {
+    (data: Workbench, opts: { demo?: boolean; cached?: boolean; fallback?: boolean; eastmoneyMode?: string } = {}) => {
       setWb(data);
       setLoadError(null);
       setSelectedId(null);
@@ -266,6 +266,12 @@ function App() {
       } else if (opts.cached) {
         setBanner({ type: "info", message: `实时接口暂不可用，已回退到本地缓存（抓取时间 ${fmtDateTime(data.summary.fetched_at)}）。` });
         showToast({ type: "info", message: `已使用缓存数据：${data.summary.bar_count} 根 K 线，${n} 条规则标注` });
+      } else if (opts.eastmoneyMode === "trends2_resampled_5m") {
+        setBanner({
+          type: "info",
+          message: "东方财富 5 分钟 K 线直连接口本次未返回数据，已改用东方财富 1 分钟分时（trends2）聚合成 5 分钟 K 线并保存到本地，仍为东方财富行情。",
+        });
+        showToast({ type: "success", message: `已通过东方财富分时聚合抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注` });
       } else {
         setBanner(null);
         showToast({ type: "success", message: `已抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注` });
@@ -283,6 +289,7 @@ function App() {
       afterDataLoaded(data, {
         cached: Boolean(data.ingest?.from_cache),
         fallback: data.summary.source === "cnbc",
+        eastmoneyMode: typeof data.ingest?.meta?.fetch_mode === "string" ? data.ingest.meta.fetch_mode : undefined,
       });
     } catch (e) {
       const msg = errMsg(e);
@@ -445,7 +452,7 @@ function App() {
       <i /> 演示数据
     </span>
   ) : summary?.source === "eastmoney" ? (
-    <span className="source-chip" title="东方财富历史 K 线接口 · secid=122.XAU">
+    <span className="source-chip" title="东方财富行情 · secid=122.XAU（5 分钟 K 线接口 klt=5；直连不可用时改用东方财富 1 分钟分时聚合成 5 分钟）">
       <i /> 东方财富 · 122.XAU
     </span>
   ) : summary?.source === "cnbc" ? (
@@ -745,7 +752,7 @@ function App() {
             "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.3</span>
+        <span className="footer-right">Gold Brooks Workbench v0.3.2</span>
       </footer>
 
       <NewAnnotationModal

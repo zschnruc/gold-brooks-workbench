@@ -158,6 +158,7 @@ export interface Workbench {
     bar_count: number;
     warnings: string[];
     fetch_errors: string[];
+    meta?: Record<string, unknown>;
     generated_annotations: number;
   };
 }
