@@ -24,3 +24,6 @@ frontend/.vite/
 Thumbs.db
 .idea/
 .vscode/
+
+# WorkBuddy workspace memory
+.workbuddy/
