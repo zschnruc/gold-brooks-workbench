@@ -4,7 +4,10 @@ from datetime import datetime, timezone
 
 from app.services.sessions import (
     compute_gaps,
+    gold_session_for,
+    gold_session_meta,
     is_bar_complete,
+    is_us_dst,
     parse_eastmoney_time,
     session_date_for,
 )
@@ -47,3 +50,45 @@ def test_gaps_distinguish_session_break_and_intraday_gap():
     assert [g["kind"] for g in gaps] == ["intraday_gap", "session_break"]
     assert gaps[0]["minutes"] == 15  # missing 07:10 K line -> 07:05 to 07:20 is 15 minutes
     assert gaps[1]["minutes"] == 70
+
+
+def test_us_dst_boundaries():
+    # 2026: DST starts 2026-03-08 07:00 UTC, ends 2026-11-01 06:00 UTC.
+    assert not is_us_dst(datetime(2026, 3, 8, 6, 59, tzinfo=timezone.utc))
+    assert is_us_dst(datetime(2026, 3, 8, 7, 0, tzinfo=timezone.utc))
+    assert is_us_dst(datetime(2026, 11, 1, 5, 59, tzinfo=timezone.utc))
+    assert not is_us_dst(datetime(2026, 11, 1, 6, 0, tzinfo=timezone.utc))
+
+
+def test_gold_sessions_follow_us_dst_in_beijing_time():
+    # Winter (EST): Asia 06:00-14:00, Europe 14:00-21:00, US 21:00-next 02:00.
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 05:55")) is None
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 06:00")) == "asian"
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 13:55")) == "asian"
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 14:00")) == "european"
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 20:55")) == "european"
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 21:00")) == "us"
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 23:55")) == "us"
+    assert gold_session_for(parse_eastmoney_time("2026-12-22 00:00")) == "us"
+    assert gold_session_for(parse_eastmoney_time("2026-12-22 01:55")) == "us"
+    assert gold_session_for(parse_eastmoney_time("2026-12-22 02:00")) is None
+
+    # Summer (EDT): Asia 07:00-15:00, Europe 15:00-20:00, US 20:00-next 04:00.
+    assert gold_session_for(parse_eastmoney_time("2026-07-15 06:55")) is None
+    assert gold_session_for(parse_eastmoney_time("2026-07-15 07:00")) == "asian"
+    assert gold_session_for(parse_eastmoney_time("2026-07-15 15:00")) == "european"
+    assert gold_session_for(parse_eastmoney_time("2026-07-15 20:00")) == "us"
+    assert gold_session_for(parse_eastmoney_time("2026-07-16 03:55")) == "us"
+    assert gold_session_for(parse_eastmoney_time("2026-07-16 04:00")) is None
+
+
+def test_gold_session_meta_reflects_season():
+    winter = gold_session_meta(datetime(2026, 12, 21, tzinfo=timezone.utc))
+    assert winter["season"] == "winter" and winter["dst"] is False
+    assert winter["windows"]["asian"]["text"] == "06:00–14:00"
+    assert winter["windows"]["us"]["text"] == "21:00–次日 02:00"
+
+    summer = gold_session_meta(datetime(2026, 7, 15, tzinfo=timezone.utc))
+    assert summer["season"] == "summer" and summer["dst"] is True
+    assert summer["windows"]["asian"]["text"] == "07:00–15:00"
+    assert summer["windows"]["us"]["text"] == "20:00–次日 04:00"

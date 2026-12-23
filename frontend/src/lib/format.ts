@@ -65,6 +65,13 @@ export function weekdayCN(ts: string | number | Date): string {
   return weekdayFormatter.format(ts instanceof Date ? ts : new Date(ts));
 }
 
+export function goldSessionCN(session: string | null | undefined): string {
+  if (session === "asian") return "亚盘";
+  if (session === "european") return "欧盘";
+  if (session === "us") return "美盘";
+  return "盘间休市";
+}
+
 export function sessionLabel(sessionDate: string): string {
   // sessionDate is YYYY-MM-DD; show as 12/21 周一 without timezone surprises.
   const [y, m, d] = sessionDate.split("-").map(Number);

@@ -614,6 +614,107 @@ code {
   color: #73500f;
 }
 
+/* Session (Asian / European / US) picker */
+.session-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 16px 9px 18px;
+  border-bottom: 1px solid rgba(228, 219, 203, 0.72);
+  background: rgba(251, 247, 239, 0.72);
+}
+.session-picker {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.session-picker-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.session-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.55);
+}
+.session-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.session-seg-btn:hover {
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--ink-2);
+}
+.session-seg-btn.active {
+  background: #2a251f;
+  border-color: #2a251f;
+  color: #f7efe0;
+  box-shadow: 0 1px 3px rgba(29, 27, 24, 0.16);
+}
+.session-seg-win {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.78;
+}
+.session-seg-count {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(140, 131, 116, 0.12);
+  opacity: 0.85;
+}
+.session-seg-btn.active .session-seg-count {
+  background: rgba(255, 255, 255, 0.16);
+}
+.session-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.season-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--gold-line);
+  background: #fbf1df;
+  color: #8c5b12;
+  font-weight: 700;
+  font-size: 10.5px;
+}
+.session-note-active {
+  color: #8c5b12;
+  font-weight: 600;
+}
+
 /* Filter bar */
 .filter-bar {
   flex: none;
@@ -2267,7 +2368,16 @@ code {
 /* ------------------------------------------------------------------ */
 /* Responsive tweaks (desktop-first)                                   */
 /* ------------------------------------------------------------------ */
+@media (max-width: 1500px) {
+  .session-seg-win {
+    display: none;
+  }
+}
+
 @media (max-width: 1280px) {
+  .session-bar {
+    padding: 7px 12px 8px 14px;
+  }
   .workspace {
     grid-template-columns: minmax(0, 1fr) 360px;
     gap: 12px;

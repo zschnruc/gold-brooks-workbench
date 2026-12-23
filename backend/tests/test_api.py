@@ -20,6 +20,12 @@ def test_empty_then_demo_workbench(client):
     assert any(a["setup_code"].startswith("L") for a in wb["annotations"])
     assert any(a["setup_code"].startswith("WEDGE") for a in wb["annotations"])
     assert "ema20" in wb["bars"][0]
+    assert all("gold_session" in b for b in wb["bars"])
+    assert {b["gold_session"] for b in wb["bars"]} >= {"asian", "european", "us"}
+    assert all("gold_session" in a for a in wb["annotations"])
+    assert wb["config"]["gold_sessions"]["timezone"] == "Asia/Shanghai"
+    assert "asian" in wb["config"]["gold_sessions"]["windows"]
+    assert all("gold_session" in b for b in client.get("/api/bars").json()["bars"])
 
 
 def test_confirm_reject_edit_and_audit(client):

@@ -19,7 +19,7 @@ from .annotation_engine import (
 from .data_service import NormalizedData, bar_to_db_row, hash_bars, normalize_raw_rows
 from .demo_data import generate_demo_raw_rows
 from .legacy_analyzer import ANALYZER_VERSION, AnalysisResult, Bar, analyze_bars
-from .sessions import compute_gaps, iso_utc, parse_iso_utc, session_date_for
+from .sessions import compute_gaps, gold_session_for, gold_session_meta, iso_utc, parse_iso_utc, session_date_for
 from .stats import compute_stats
 
 
@@ -299,6 +299,7 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
                     "bar_type": enr["bar_type"] if enr else None,
                     "bar_type_zh": enr["bar_type_zh"] if enr else None,
                     "market_cycle": enr["market_cycle"] if enr else None,
+                    "gold_session": gold_session_for(b.ts_utc),
                 }
             )
 
@@ -326,7 +327,12 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
                 continue
             if d.get("session_date") not in display_set:
                 continue
-            annotations.append(_public_annotation(d))
+            pub = _public_annotation(d)
+            try:
+                pub["gold_session"] = gold_session_for(parse_iso_utc(pub["signal_bar_ts"]))
+            except (KeyError, TypeError, ValueError):
+                pub["gold_session"] = None
+            annotations.append(pub)
         annotations.sort(key=lambda a: (a["status"] != "pending", a["signal_bar_ts"]), reverse=False)
         # Pending first, then signal time descending within each status.
         annotations.sort(key=lambda a: a["signal_bar_ts"], reverse=True)
@@ -418,6 +424,7 @@ def _public_config(settings: Settings) -> dict[str, Any]:
         "default_days": settings.default_days,
         "display_timezone": settings.timezone_display,
         "analyzer_version": ANALYZER_VERSION,
+        "gold_sessions": gold_session_meta(),
     }
 
 

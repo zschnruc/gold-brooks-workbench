@@ -25,6 +25,7 @@ import {
   fmtPercent,
   fmtPrice,
   fmtShort,
+  goldSessionCN,
   sessionLabel,
   setupShort,
 } from "./lib/format";
@@ -33,6 +34,7 @@ import type {
   Bar,
   DirectionFilter,
   PublicConfig,
+  SessionFilter,
   Stats,
   StatusFilter,
   Summary,
@@ -46,6 +48,12 @@ type Toast = { type: "success" | "error" | "info"; message: string } | null;
 const DEFAULT_STATUS: StatusFilter = "active";
 const DEFAULT_DIRECTION: DirectionFilter = "all";
 const DEFAULT_SETUP = "all";
+const SESSION_FILTERS: SessionFilter[] = ["all", "asian", "european", "us"];
+
+function initialSessionFilter(): SessionFilter {
+  const value = new URLSearchParams(window.location.search).get("session");
+  return SESSION_FILTERS.includes(value as SessionFilter) ? (value as SessionFilter) : "all";
+}
 
 function errMsg(e: unknown): string {
   if (e instanceof ApiError) return e.message;
@@ -195,6 +203,7 @@ function App() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(DEFAULT_STATUS);
   const [directionFilter, setDirectionFilter] = useState<DirectionFilter>(DEFAULT_DIRECTION);
   const [setupFilter, setSetupFilter] = useState<string>(DEFAULT_SETUP);
+  const [sessionFilter, setSessionFilter] = useState<SessionFilter>(initialSessionFilter);
   const [showEma, setShowEma] = useState(true);
   const [showSwings, setShowSwings] = useState(false);
   const [showWedges, setShowWedges] = useState(true);
@@ -375,6 +384,41 @@ function App() {
   const annotations = wb?.annotations ?? [];
   const bars = wb?.bars ?? [];
 
+  const sessionCounts = useMemo(() => {
+    const c: Record<SessionFilter, number> = { all: bars.length, asian: 0, european: 0, us: 0 };
+    for (const b of bars) {
+      if (b.gold_session === "asian" || b.gold_session === "european" || b.gold_session === "us") {
+        c[b.gold_session] += 1;
+      }
+    }
+    return c;
+  }, [bars]);
+
+  const sessionBars = useMemo(
+    () => (sessionFilter === "all" ? bars : bars.filter((b) => b.gold_session === sessionFilter)),
+    [bars, sessionFilter]
+  );
+  const sessionBarTimes = useMemo(() => new Set(sessionBars.map((b) => b.ts)), [sessionBars]);
+  const sessionAnnotations = useMemo(
+    () => (sessionFilter === "all" ? annotations : annotations.filter((a) => a.gold_session === sessionFilter)),
+    [annotations, sessionFilter]
+  );
+  const sessionSwingHighs = useMemo(
+    () => (sessionFilter === "all" ? (wb?.swing_highs ?? []) : (wb?.swing_highs ?? []).filter((p) => sessionBarTimes.has(p.ts))),
+    [wb?.swing_highs, sessionFilter, sessionBarTimes]
+  );
+  const sessionSwingLows = useMemo(
+    () => (sessionFilter === "all" ? (wb?.swing_lows ?? []) : (wb?.swing_lows ?? []).filter((p) => sessionBarTimes.has(p.ts))),
+    [wb?.swing_lows, sessionFilter, sessionBarTimes]
+  );
+  const sessionWedges = useMemo(
+    () =>
+      sessionFilter === "all"
+        ? (wb?.wedges ?? [])
+        : (wb?.wedges ?? []).filter((w) => w.points.every((p) => sessionBarTimes.has(p.ts))),
+    [wb?.wedges, sessionFilter, sessionBarTimes]
+  );
+
   const setupOptions = useMemo(() => {
     const set = new Set<string>();
     annotations.forEach((a) => set.add(a.setup_code));
@@ -385,15 +429,18 @@ function App() {
   }, [annotations]);
 
   const visibleAnnotations = useMemo(() => {
-    let list = annotations;
+    let list = sessionAnnotations;
     if (statusFilter === "active") list = list.filter((a) => a.status === "pending" || a.status === "confirmed");
     else if (statusFilter !== "all") list = list.filter((a) => a.status === statusFilter);
     if (directionFilter !== "all") list = list.filter((a) => a.direction === directionFilter);
     if (setupFilter !== "all") list = list.filter((a) => a.setup_code === setupFilter);
     return sortAnnotations(list);
-  }, [annotations, statusFilter, directionFilter, setupFilter]);
+  }, [sessionAnnotations, statusFilter, directionFilter, setupFilter]);
 
-  const selected = useMemo(() => annotations.find((a) => a.id === selectedId) ?? null, [annotations, selectedId]);
+  const selected = useMemo(
+    () => visibleAnnotations.find((a) => a.id === selectedId) ?? null,
+    [visibleAnnotations, selectedId]
+  );
 
   useEffect(() => {
     if (selectedId !== null && wb?.has_data && !visibleAnnotations.some((a) => a.id === selectedId)) {
@@ -401,27 +448,40 @@ function App() {
     }
   }, [visibleAnnotations, selectedId, wb?.has_data]);
 
-  const pendingAll = useMemo(() => annotations.filter((a) => a.status === "pending"), [annotations]);
+  const pendingAll = useMemo(() => sessionAnnotations.filter((a) => a.status === "pending"), [sessionAnnotations]);
   const nextPending = useMemo(() => {
     const rest = pendingAll.filter((a) => a.id !== selectedId);
     return sortAnnotations(rest)[0] ?? null;
   }, [pendingAll, selectedId]);
 
   const filtersActive =
-    statusFilter !== DEFAULT_STATUS || directionFilter !== DEFAULT_DIRECTION || setupFilter !== DEFAULT_SETUP;
+    sessionFilter !== "all" ||
+    statusFilter !== DEFAULT_STATUS ||
+    directionFilter !== DEFAULT_DIRECTION ||
+    setupFilter !== DEFAULT_SETUP;
+
+  const handleSessionChange = (next: SessionFilter) => {
+    setSessionFilter(next);
+    setClickedBar(null);
+    const url = new URL(window.location.href);
+    if (next === "all") url.searchParams.delete("session");
+    else url.searchParams.set("session", next);
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  };
 
   const resetFilters = () => {
+    handleSessionChange("all");
     setStatusFilter(DEFAULT_STATUS);
     setDirectionFilter(DEFAULT_DIRECTION);
     setSetupFilter(DEFAULT_SETUP);
   };
 
   const lastCompleteBar = useMemo(() => {
-    for (let i = bars.length - 1; i >= 0; i--) {
-      if (bars[i].is_complete) return bars[i];
+    for (let i = sessionBars.length - 1; i >= 0; i--) {
+      if (sessionBars[i].is_complete) return sessionBars[i];
     }
     return null;
-  }, [bars]);
+  }, [sessionBars]);
 
   const openNewModal = () => {
     const bar = clickedBar && clickedBar.is_complete ? clickedBar : lastCompleteBar;
@@ -625,7 +685,7 @@ function App() {
           ) : (
             <>
               <div className="chart-header">
-                <PriceHeader summary={summary} bars={bars} config={wb?.config} />
+                <PriceHeader summary={summary} bars={sessionBars} config={wb?.config} />
                 <div className="chart-header-actions">
                   <button
                     className="btn btn-ghost btn-sm refresh-inline-btn"
@@ -665,6 +725,45 @@ function App() {
                       <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
                     </svg>
                   </button>
+                </div>
+              </div>
+
+              <div className="session-bar">
+                <div className="session-picker">
+                  <span className="session-picker-label">交易时段</span>
+                  <div className="session-seg" role="group" aria-label="黄金交易时段筛选">
+                    {SESSION_FILTERS.map((key) => {
+                      const win = key === "all" ? null : wb.config?.gold_sessions?.windows[key];
+                      const label = key === "all" ? "全部" : goldSessionCN(key);
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`session-seg-btn ${sessionFilter === key ? "active" : ""}`}
+                          onClick={() => handleSessionChange(key)}
+                          aria-pressed={sessionFilter === key}
+                          title={
+                            win
+                              ? `${label} ${win.text}（北京时间，${wb.config?.gold_sessions?.label ?? ""}）· ${sessionCounts[key]} 根 K 线`
+                              : `显示全部时段 · ${sessionCounts.all} 根 K 线`
+                          }
+                        >
+                          <span className="session-seg-name">{label}</span>
+                          {win && <span className="session-seg-win">{win.text}</span>}
+                          <span className="session-seg-count">{sessionCounts[key]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="session-note">
+                  <span className="season-badge">{wb.config?.gold_sessions?.label ?? "北京时间"}</span>
+                  <span>随美国冬/夏令时自动切换 · 北京时间</span>
+                  {sessionFilter !== "all" && (
+                    <span className="session-note-active">
+                      仅显示{goldSessionCN(sessionFilter)} {sessionBars.length} 根 K 线
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -714,15 +813,16 @@ function App() {
               </div>
 
               <ChartPanel
-                bars={bars}
-                swingHighs={wb?.swing_highs ?? []}
-                swingLows={wb?.swing_lows ?? []}
-                wedges={wb?.wedges ?? []}
+                bars={sessionBars}
+                swingHighs={sessionSwingHighs}
+                swingLows={sessionSwingLows}
+                wedges={sessionWedges}
                 annotations={visibleAnnotations}
                 selected={selected}
                 showEma={showEma}
                 showSwings={showSwings}
                 showWedges={showWedges}
+                compactSession={sessionFilter !== "all"}
                 viewRequest={viewRequest}
                 onSelectAnnotation={handleSelectAnnotation}
                 onBarClick={(bar) => setClickedBar(bar)}
@@ -813,7 +913,7 @@ function App() {
             "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.4.0</span>
+        <span className="footer-right">Gold Brooks Workbench v0.5.0</span>
       </footer>
 
       <NewAnnotationModal

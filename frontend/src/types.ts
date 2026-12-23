@@ -1,9 +1,26 @@
 export type Direction = "long" | "short";
 export type AnnotationStatus = "pending" | "confirmed" | "rejected" | "expired";
+export type GoldSession = "asian" | "european" | "us" | null;
+export type SessionFilter = "all" | "asian" | "european" | "us";
+
+export interface GoldSessionWindow {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface GoldSessionConfig {
+  season: "summer" | "winter";
+  dst: boolean;
+  label: string;
+  timezone: string;
+  windows: Record<"asian" | "european" | "us", GoldSessionWindow>;
+}
 
 export interface Bar {
   ts: string;
   session_date: string;
+  gold_session?: GoldSession;
   open: number;
   high: number;
   low: number;
@@ -40,6 +57,7 @@ export interface Annotation {
   setup_code: string;
   direction: Direction;
   session_date: string;
+  gold_session?: GoldSession;
   signal_bar_ts: string;
   entry_bar_ts: string | null;
   entry_trigger: number;
@@ -138,6 +156,7 @@ export interface PublicConfig {
   default_days: number;
   display_timezone: string;
   analyzer_version: string;
+  gold_sessions?: GoldSessionConfig;
 }
 
 export interface Workbench {

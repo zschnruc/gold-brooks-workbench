@@ -20,6 +20,7 @@ import {
   barTimeSec,
   directionCN,
   fmtClock,
+  goldSessionCN,
   fmtMonth,
   fmtMonthDay,
   fmtPlainPrice,
@@ -64,9 +65,17 @@ interface Props {
   showEma: boolean;
   showSwings: boolean;
   showWedges: boolean;
+  /** When filtering to Asian/US only, compress away the hidden-session whitespace. */
+  compactSession: boolean;
   viewRequest: { mode: "recent" | "all"; token: number } | null;
   onSelectAnnotation: (id: number | null) => void;
   onBarClick: (bar: Bar) => void;
+}
+
+interface TimeMap {
+  toPlot: (realSec: number) => UTCTimestamp | null;
+  toReal: (plotSec: number) => number;
+  barByPlot: Map<number, Bar>;
 }
 
 function markerColor(a: Annotation): string {
@@ -100,6 +109,7 @@ export default function ChartPanel({
   showEma,
   showSwings,
   showWedges,
+  compactSession,
   viewRequest,
   onSelectAnnotation,
   onBarClick,
@@ -124,13 +134,32 @@ export default function ChartPanel({
   const onBarClickRef = useRef(onBarClick);
   onBarClickRef.current = onBarClick;
 
-  const barBySec = useMemo(() => {
-    const map = new Map<number, Bar>();
-    for (const b of bars) map.set(barTimeSec(b.ts), b);
-    return map;
-  }, [bars]);
-  const barBySecRef = useRef(barBySec);
-  barBySecRef.current = barBySec;
+  // In a session-only view, map the visible bars onto a continuous timeline so
+  // hidden sessions do not leave huge empty gaps while keeping real timestamps
+  // for axis labels, tooltips and annotations.
+  const timeMap = useMemo<TimeMap>(() => {
+    const plotByReal = new Map<number, number>();
+    const realByPlot = new Map<number, number>();
+    const barByPlot = new Map<number, Bar>();
+    const anchor = bars.length ? barTimeSec(bars[0].ts) : 0;
+    bars.forEach((b, i) => {
+      const real = barTimeSec(b.ts);
+      const plot = compactSession ? anchor + i * 300 : real;
+      plotByReal.set(real, plot);
+      realByPlot.set(plot, real);
+      barByPlot.set(plot, b);
+    });
+    return {
+      toPlot: (realSec: number) =>
+        compactSession
+          ? ((plotByReal.get(realSec) ?? null) as UTCTimestamp | null)
+          : (realSec as UTCTimestamp),
+      toReal: (plotSec: number) => (compactSession ? (realByPlot.get(plotSec) ?? plotSec) : plotSec),
+      barByPlot,
+    };
+  }, [bars, compactSession]);
+  const timeMapRef = useRef(timeMap);
+  timeMapRef.current = timeMap;
 
   const [hover, setHover] = useState<{ bar: Bar; x: number; y: number } | null>(null);
   const [overlay, setOverlay] = useState<OverlayState>({ separators: [], risk: null, reward: null, width: 0 });
@@ -152,7 +181,9 @@ export default function ChartPanel({
     for (const b of bs) {
       if (seen.has(b.session_date)) continue;
       seen.add(b.session_date);
-      const rawX = ts.timeToCoordinate(barTimeSec(b.ts) as UTCTimestamp);
+      const plotTime = timeMapRef.current.toPlot(barTimeSec(b.ts));
+      if (plotTime === null) continue;
+      const rawX = ts.timeToCoordinate(plotTime);
       if (rawX !== null) {
         const x = Number(rawX);
         if (x >= -10 && x <= width + 10) {
@@ -165,7 +196,8 @@ export default function ChartPanel({
     let reward: OverlayState["reward"] = null;
     const sel = selectedRef.current;
     if (sel) {
-      const rawX = ts.timeToCoordinate(barTimeSec(sel.signal_bar_ts) as UTCTimestamp);
+      const plotTime = timeMapRef.current.toPlot(barTimeSec(sel.signal_bar_ts));
+      const rawX = plotTime === null ? null : ts.timeToCoordinate(plotTime);
       const x = rawX === null ? 0 : Number(rawX);
       const left = Math.max(0, Math.min(width - 6, x));
       const right = Math.max(left, width - 74);
@@ -235,7 +267,7 @@ export default function ChartPanel({
         barSpacing: 7,
         minBarSpacing: 2,
         tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) => {
-          const ms = Number(time) * 1000;
+          const ms = timeMapRef.current.toReal(Number(time)) * 1000;
           if (tickMarkType === TickMarkType.Year) return fmtYear(ms);
           if (tickMarkType === TickMarkType.Month) return fmtMonth(ms);
           if (tickMarkType === TickMarkType.DayOfMonth) return fmtMonthDay(ms);
@@ -243,7 +275,7 @@ export default function ChartPanel({
         },
       },
       localization: {
-        timeFormatter: (time: Time) => fmtShort(new Date(Number(time) * 1000).toISOString()),
+        timeFormatter: (time: Time) => fmtShort(new Date(timeMapRef.current.toReal(Number(time)) * 1000).toISOString()),
         priceFormatter: (price: number) => price.toFixed(2),
       },
       crosshair: {
@@ -278,8 +310,7 @@ export default function ChartPanel({
 
     const handleClick = (param: MouseEventParams) => {
       if (param.time === undefined || !param.point) return;
-      const sec = Number(param.time);
-      const bar = barBySecRef.current.get(sec);
+      const bar = timeMapRef.current.barByPlot.get(Number(param.time));
       if (!bar) return;
       onBarClickRef.current(bar);
       const hits = annotationsRef.current.filter(
@@ -303,7 +334,7 @@ export default function ChartPanel({
         setHover(null);
         return;
       }
-      const bar = barBySecRef.current.get(Number(param.time));
+      const bar = timeMapRef.current.barByPlot.get(Number(param.time));
       if (!bar) {
         setHover(null);
         return;
@@ -359,18 +390,34 @@ export default function ChartPanel({
     if (!chart || !candle || !ema) return;
 
     candle.setData(
-      bars.map((b) => ({
-        time: barTimeSec(b.ts) as UTCTimestamp,
-        open: b.open,
-        high: b.high,
-        low: b.low,
-        close: b.close,
-      }))
+      bars.flatMap((b) => {
+        const time = timeMap.toPlot(barTimeSec(b.ts));
+        return time === null
+          ? []
+          : [{ time, open: b.open, high: b.high, low: b.low, close: b.close }];
+      })
     );
     ema.setData(
-      bars
-        .filter((b) => b.ema20 !== null && b.ema20 !== undefined)
-        .map((b) => ({ time: barTimeSec(b.ts) as UTCTimestamp, value: b.ema20 as number }))
+      bars.flatMap((b, i) => {
+        const time = timeMap.toPlot(barTimeSec(b.ts));
+        if (time === null) return [];
+        const points: ({ time: UTCTimestamp; value: number } | { time: UTCTimestamp })[] = [];
+        // In a compressed session view, break the EMA line at real-time jumps
+        // so two separate sessions are not visually joined together.
+        if (compactSession && i > 0) {
+          const prevReal = barTimeSec(bars[i - 1].ts);
+          if (barTimeSec(b.ts) - prevReal > 300) {
+            const prevPlot = timeMap.toPlot(prevReal);
+            if (prevPlot !== null && time - prevPlot > 1) {
+              points.push({ time: (prevPlot + 1) as UTCTimestamp });
+            }
+          }
+        }
+        if (b.ema20 !== null && b.ema20 !== undefined) {
+          points.push({ time, value: b.ema20 as number });
+        }
+        return points;
+      })
     );
 
     if (datasetKeyRef.current !== datasetKey) {
@@ -379,7 +426,7 @@ export default function ChartPanel({
       chart.timeScale().setVisibleLogicalRange({ from, to: bars.length + 3 });
     }
     scheduleOverlay();
-  }, [bars, datasetKey, scheduleOverlay]);
+  }, [bars, datasetKey, timeMap, scheduleOverlay]);
 
   // EMA visibility.
   useEffect(() => {
@@ -410,8 +457,10 @@ export default function ChartPanel({
     for (const a of annotations) {
       const isSel = selected?.id === a.id;
       const compact = denseView && !isSel;
+      const time = timeMap.toPlot(barTimeSec(a.signal_bar_ts));
+      if (time === null) continue;
       markers.push({
-        time: barTimeSec(a.signal_bar_ts) as UTCTimestamp,
+        time,
         position: a.direction === "long" ? "belowBar" : "aboveBar",
         shape: a.status === "rejected" || a.status === "expired" ? "circle" : a.direction === "long" ? "arrowUp" : "arrowDown",
         color: markerColor(a),
@@ -423,32 +472,40 @@ export default function ChartPanel({
     if (selected) {
       const entryTime = selected.entry_bar_ts;
       if (entryTime) {
-        const entryPrice = selected.entry_price ?? selected.entry_trigger;
-        markers.push({
-          time: barTimeSec(entryTime) as UTCTimestamp,
-          position: selected.direction === "long" ? "belowBar" : "aboveBar",
-          shape: selected.direction === "long" ? "arrowUp" : "arrowDown",
-          color: C.ink,
-          text: `入场 ${fmtPlainPrice(entryPrice)}`,
-          size: 1.15,
-        });
+        const plot = timeMap.toPlot(barTimeSec(entryTime));
+        if (plot !== null) {
+          const entryPrice = selected.entry_price ?? selected.entry_trigger;
+          markers.push({
+            time: plot,
+            position: selected.direction === "long" ? "belowBar" : "aboveBar",
+            shape: selected.direction === "long" ? "arrowUp" : "arrowDown",
+            color: C.ink,
+            text: `入场 ${fmtPlainPrice(entryPrice)}`,
+            size: 1.15,
+          });
+        }
       } else {
         // Not triggered yet: show a small trigger marker on the signal bar.
-        markers.push({
-          time: barTimeSec(selected.signal_bar_ts) as UTCTimestamp,
-          position: selected.direction === "long" ? "belowBar" : "aboveBar",
-          shape: "circle",
-          color: C.ink,
-          text: `触发 ${fmtPlainPrice(selected.entry_trigger)}`,
-          size: 1.0,
-        });
+        const plot = timeMap.toPlot(barTimeSec(selected.signal_bar_ts));
+        if (plot !== null) {
+          markers.push({
+            time: plot,
+            position: selected.direction === "long" ? "belowBar" : "aboveBar",
+            shape: "circle",
+            color: C.ink,
+            text: `触发 ${fmtPlainPrice(selected.entry_trigger)}`,
+            size: 1.0,
+          });
+        }
       }
     }
 
     if (showSwings) {
       for (const p of swingHighs) {
+        const plot = timeMap.toPlot(barTimeSec(p.ts));
+        if (plot === null) continue;
         markers.push({
-          time: barTimeSec(p.ts) as UTCTimestamp,
+          time: plot,
           position: "aboveBar",
           shape: "circle",
           color: C.swing,
@@ -457,8 +514,10 @@ export default function ChartPanel({
         });
       }
       for (const p of swingLows) {
+        const plot = timeMap.toPlot(barTimeSec(p.ts));
+        if (plot === null) continue;
         markers.push({
-          time: barTimeSec(p.ts) as UTCTimestamp,
+          time: plot,
           position: "belowBar",
           shape: "circle",
           color: C.swing,
@@ -471,7 +530,7 @@ export default function ChartPanel({
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     candle.setMarkers(markers);
     scheduleOverlay();
-  }, [annotations, selected, showSwings, swingHighs, swingLows, denseView, scheduleOverlay]);
+  }, [annotations, selected, showSwings, swingHighs, swingLows, denseView, timeMap, scheduleOverlay]);
 
   useEffect(() => {
     applyMarkers();
@@ -501,15 +560,21 @@ export default function ChartPanel({
         crosshairMarkerVisible: false,
         autoscaleInfoProvider: () => null,
       });
-      line.setData(
-        w.points
-          .map((p) => ({ time: barTimeSec(p.ts) as UTCTimestamp, value: p.price }))
-          .sort((a, b) => Number(a.time) - Number(b.time))
-      );
+      const pts = w.points
+        .flatMap((p) => {
+          const time = timeMap.toPlot(barTimeSec(p.ts));
+          return time === null ? [] : [{ time, value: p.price }];
+        })
+        .sort((a, b) => Number(a.time) - Number(b.time));
+      if (pts.length < 2) {
+        chart.removeSeries(line);
+        continue;
+      }
+      line.setData(pts);
       wedgeSeriesRef.current.push(line);
     }
     scheduleOverlay();
-  }, [wedges, showWedges, scheduleOverlay]);
+  }, [wedges, showWedges, timeMap, scheduleOverlay]);
 
   // Selected annotation horizontal price lines.
   useEffect(() => {
@@ -612,7 +677,9 @@ export default function ChartPanel({
         <div className="chart-tooltip" style={hoverStyle}>
           <div className="tt-head">
             <span>{fmtShort(hover.bar.ts)}</span>
-            <span className="tt-session">{sessionLabel(hover.bar.session_date)}</span>
+            <span className="tt-session">
+              {sessionLabel(hover.bar.session_date)} · {goldSessionCN(hover.bar.gold_session)}
+            </span>
           </div>
           <div className="tt-grid">
             <span>开</span><b>{fmtPrice(hover.bar.open)}</b>
@@ -629,6 +696,7 @@ export default function ChartPanel({
       <div className="chart-hint">
         <span className="hint-dot" />
         点击 K 线查看 OHLC 并选择信号 K 线；点击标注标记进入审核
+        {compactSession ? " · 时段连续视图（已压缩非所选时段空白，刻度为真实北京时间）" : ""}
       </div>
     </div>
   );

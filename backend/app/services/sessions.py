@@ -7,6 +7,73 @@ from zoneinfo import ZoneInfo
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 UTC = timezone.utc
 
+# Gold trading sessions in Beijing time (UTC+8), switching with US daylight saving time.
+# DST: second Sunday of March 07:00 UTC -> first Sunday of November 06:00 UTC.
+# Summer (EDT): Asia 07:00-15:00, Europe 15:00-20:00, US 20:00-next day 04:00.
+# Winter (EST): Asia 06:00-14:00, Europe 14:00-21:00, US 21:00-next day 02:00.
+GOLD_SESSION_IDS = ("asian", "european", "us")
+SESSION_WINDOWS = {
+    "summer": {
+        "asian": (7 * 60, 15 * 60, "07:00–15:00"),
+        "european": (15 * 60, 20 * 60, "15:00–20:00"),
+        "us": (20 * 60, 28 * 60, "20:00–次日 04:00"),
+    },
+    "winter": {
+        "asian": (6 * 60, 14 * 60, "06:00–14:00"),
+        "european": (14 * 60, 21 * 60, "14:00–21:00"),
+        "us": (21 * 60, 26 * 60, "21:00–次日 02:00"),
+    },
+}
+
+
+def _nth_weekday(year: int, month: int, weekday: int, nth: int) -> datetime:
+    first = datetime(year, month, 1, tzinfo=UTC)
+    day = 1 + (weekday - first.weekday()) % 7 + (nth - 1) * 7
+    return datetime(year, month, day, tzinfo=UTC)
+
+
+def is_us_dst(ts_utc: datetime) -> bool:
+    """Whether US daylight saving time is active at the given UTC instant."""
+    ts_utc = ts_utc.astimezone(UTC)
+    start = _nth_weekday(ts_utc.year, 3, 6, 2).replace(hour=7, minute=0)  # 02:00 EST = 07:00 UTC
+    end = _nth_weekday(ts_utc.year, 11, 6, 1).replace(hour=6, minute=0)  # 02:00 EDT = 06:00 UTC
+    return start <= ts_utc < end
+
+
+def gold_session_for(ts_utc: datetime) -> str | None:
+    """Classify a bar into asian / european / us (Beijing time, US DST aware).
+
+    Returns None for the overnight/market-close gap between sessions.
+    """
+    local = ts_utc.astimezone(SHANGHAI)
+    minute_of_day = local.hour * 60 + local.minute
+    season = "summer" if is_us_dst(ts_utc) else "winter"
+    for name in GOLD_SESSION_IDS:
+        start, end, _ = SESSION_WINDOWS[season][name]
+        if start <= minute_of_day < end:
+            return name
+        # Sessions past midnight also cover 00:00..(end-1440) on the same Beijing date.
+        if end > 1440 and 0 <= minute_of_day < end - 1440:
+            return name
+    return None
+
+
+def gold_session_meta(ts_utc: datetime | None = None) -> dict[str, Any]:
+    """Public description of the active session windows for UI display."""
+    ts_utc = ts_utc or datetime.now(UTC)
+    season = "summer" if is_us_dst(ts_utc) else "winter"
+    windows = SESSION_WINDOWS[season]
+    return {
+        "season": season,
+        "dst": season == "summer",
+        "label": "夏令时（EDT）" if season == "summer" else "冬令时（EST）",
+        "timezone": "Asia/Shanghai",
+        "windows": {
+            name: {"start": start, "end": end, "text": text}
+            for name, (start, end, text) in windows.items()
+        },
+    }
+
 
 def parse_eastmoney_time(value: str) -> datetime:
     """Eastmoney kline timestamps look like '2026-12-21 19:15' and are Beijing time."""
