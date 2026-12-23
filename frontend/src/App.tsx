@@ -982,6 +982,7 @@ function App() {
                 showSwings={showSwings}
                 showWedges={showWedges}
                 compactSession={sessionFilter !== "all"}
+                replayActive={replayActive}
                 viewRequest={viewRequest}
                 onSelectAnnotation={handleSelectAnnotation}
                 onBarClick={(bar) => setClickedBar(bar)}
@@ -1088,7 +1089,7 @@ function App() {
             "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.6.0</span>
+        <span className="footer-right">Gold Brooks Workbench v0.6.1</span>
       </footer>
 
       <NewAnnotationModal

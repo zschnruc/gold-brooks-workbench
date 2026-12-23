@@ -67,6 +67,8 @@ interface Props {
   showWedges: boolean;
   /** When filtering to Asian/US only, compress away the hidden-session whitespace. */
   compactSession: boolean;
+  /** In replay mode, stepping one bar keeps the user's current zoom/pan instead of resetting the view. */
+  replayActive: boolean;
   viewRequest: { mode: "recent" | "all"; token: number } | null;
   onSelectAnnotation: (id: number | null) => void;
   onBarClick: (bar: Bar) => void;
@@ -110,6 +112,7 @@ export default function ChartPanel({
   showSwings,
   showWedges,
   compactSession,
+  replayActive,
   viewRequest,
   onSelectAnnotation,
   onBarClick,
@@ -122,6 +125,8 @@ export default function ChartPanel({
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const overlayRafRef = useRef<number | null>(null);
   const datasetKeyRef = useRef<string>("");
+  const prevBarsMetaRef = useRef<{ len: number; firstTs: string; replay: boolean } | null>(null);
+  const replayRightPadRef = useRef<number>(4);
 
   const barsRef = useRef(bars);
   barsRef.current = bars;
@@ -420,13 +425,50 @@ export default function ChartPanel({
       })
     );
 
+    const prevMeta = prevBarsMetaRef.current;
+    const firstTs = bars[0]?.ts ?? "";
+    prevBarsMetaRef.current = { len: bars.length, firstTs, replay: replayActive };
+
     if (datasetKeyRef.current !== datasetKey) {
       datasetKeyRef.current = datasetKey;
-      const from = Math.max(0, bars.length - 112);
-      chart.timeScale().setVisibleLogicalRange({ from, to: bars.length + 3 });
+      // A single-bar replay step changes the dataset key (length), but must NOT
+      // reset the user's zoom/pan. Keep the current logical range and only pan
+      // by the minimum amount needed so the newest bar stays visible.
+      const isReplayStep =
+        replayActive &&
+        prevMeta !== null &&
+        prevMeta.replay &&
+        prevMeta.firstTs === firstTs &&
+        Math.abs(bars.length - prevMeta.len) === 1;
+      if (isReplayStep) {
+        if (bars.length > (prevMeta?.len ?? 0)) {
+          const ts = chart.timeScale();
+          const range = ts.getVisibleLogicalRange();
+          if (range) {
+            // Keep the newest bar visible with the same right padding the user
+            // currently has, preserving zoom level and pan direction.
+            const rightPad = Math.max(2, Math.min(range.to - (bars.length - 2), 40));
+            replayRightPadRef.current = rightPad;
+            const neededTo = bars.length - 1 + rightPad;
+            if (neededTo > range.to) {
+              const shift = neededTo - range.to;
+              ts.setVisibleLogicalRange({ from: range.from + shift, to: range.to + shift });
+            }
+          }
+        }
+      } else if (replayActive) {
+        // Entering replay or seeking: anchor the newest bar near the right edge
+        // with a stable ~112-bar window, so stepping never rescales the chart.
+        const to = bars.length - 1 + replayRightPadRef.current;
+        const from = to - 112;
+        chart.timeScale().setVisibleLogicalRange({ from, to });
+      } else {
+        const from = Math.max(0, bars.length - 112);
+        chart.timeScale().setVisibleLogicalRange({ from, to: bars.length + 3 });
+      }
     }
     scheduleOverlay();
-  }, [bars, datasetKey, timeMap, scheduleOverlay]);
+  }, [bars, datasetKey, timeMap, replayActive, scheduleOverlay]);
 
   // EMA visibility.
   useEffect(() => {
