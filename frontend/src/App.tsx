@@ -3,6 +3,7 @@ import ChartPanel from "./components/ChartPanel";
 import QueuePanel, { sortAnnotations } from "./components/QueuePanel";
 import AnnotationDetail from "./components/AnnotationDetail";
 import NewAnnotationModal from "./components/NewAnnotationModal";
+import ReplayBar from "./components/ReplayBar";
 import StatsPanel from "./components/StatsPanel";
 import RulesPanel from "./components/RulesPanel";
 import {
@@ -53,6 +54,10 @@ const SESSION_FILTERS: SessionFilter[] = ["all", "asian", "european", "us"];
 function initialSessionFilter(): SessionFilter {
   const value = new URLSearchParams(window.location.search).get("session");
   return SESSION_FILTERS.includes(value as SessionFilter) ? (value as SessionFilter) : "all";
+}
+
+function initialReplayActive(): boolean {
+  return new URLSearchParams(window.location.search).get("replay") === "1";
 }
 
 function errMsg(e: unknown): string {
@@ -147,14 +152,27 @@ function EmptyState({
   );
 }
 
-function PriceHeader({ summary, bars, config }: { summary: Summary; bars: Bar[]; config?: PublicConfig }) {
+function PriceHeader({
+  summary,
+  bars,
+  config,
+  replayMode = false,
+}: {
+  summary: Summary;
+  bars: Bar[];
+  config?: PublicConfig;
+  replayMode?: boolean;
+}) {
   const lastSession = summary.sessions[summary.sessions.length - 1];
   const sessionBars = bars.filter((b) => b.session_date === lastSession);
   const firstOpen = sessionBars[0]?.open ?? bars[0]?.open ?? summary.last_price ?? 0;
-  const lastClose = summary.last_price ?? bars[bars.length - 1]?.close ?? firstOpen;
+  const lastBar = bars[bars.length - 1];
+  const lastClose = replayMode
+    ? (lastBar?.close ?? firstOpen)
+    : (summary.last_price ?? lastBar?.close ?? firstOpen);
   const change = lastClose - firstOpen;
   const pct = firstOpen > 0 ? change / firstOpen : 0;
-  const cycle = summary.latest_market_cycle;
+  const cycle = replayMode ? (lastBar?.market_cycle ?? null) : summary.latest_market_cycle;
   const up = change >= 0;
   return (
     <div className="price-head">
@@ -208,6 +226,10 @@ function App() {
   const [showSwings, setShowSwings] = useState(false);
   const [showWedges, setShowWedges] = useState(true);
   const [viewRequest, setViewRequest] = useState<{ mode: "recent" | "all"; token: number } | null>(null);
+  const [replayActive, setReplayActive] = useState(initialReplayActive);
+  const [replayPlaying, setReplayPlaying] = useState(initialReplayActive);
+  const [replayIndex, setReplayIndex] = useState(0);
+  const [replaySpeed, setReplaySpeed] = useState(1);
   const [clickedBar, setClickedBar] = useState<Bar | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalBar, setModalBar] = useState<Bar | null>(null);
@@ -278,6 +300,9 @@ function App() {
       setDirectionFilter(DEFAULT_DIRECTION);
       setSetupFilter(DEFAULT_SETUP);
       setViewRequest({ mode: "recent", token: Date.now() });
+      setReplayActive(false);
+      setReplayPlaying(false);
+      setReplayIndex(0);
       const n = data.annotations.length;
       if (opts.demo) {
         setBanner({ type: "info", message: "当前加载的是合成演示数据（source=demo），仅用于体验工作台与规则标注，不代表真实黄金行情。" });
@@ -419,6 +444,46 @@ function App() {
     [wb?.wedges, sessionFilter, sessionBarTimes]
   );
 
+  // Replay reveals bars (and every derived overlay) one 5-minute bar at a time,
+  // so future candles, EMA, swings, wedges and annotations are never spoiled.
+  const replayCursor = Math.min(replayIndex, Math.max(0, sessionBars.length - 1));
+  const replayBars = useMemo(
+    () => (replayActive ? sessionBars.slice(0, replayCursor + 1) : sessionBars),
+    [sessionBars, replayActive, replayCursor]
+  );
+  const replayCutoff = replayBars.length ? barTimeSec(replayBars[replayBars.length - 1].ts) : null;
+
+  const replayAnnotations = useMemo(
+    () =>
+      replayActive && replayCutoff !== null
+        ? sessionAnnotations.filter((a) => barTimeSec(a.signal_bar_ts) <= replayCutoff)
+        : sessionAnnotations,
+    [sessionAnnotations, replayActive, replayCutoff]
+  );
+  const replaySwingHighs = useMemo(
+    () =>
+      replayActive && replayCutoff !== null
+        ? sessionSwingHighs.filter((p) => barTimeSec(p.ts) <= replayCutoff)
+        : sessionSwingHighs,
+    [sessionSwingHighs, replayActive, replayCutoff]
+  );
+  const replaySwingLows = useMemo(
+    () =>
+      replayActive && replayCutoff !== null
+        ? sessionSwingLows.filter((p) => barTimeSec(p.ts) <= replayCutoff)
+        : sessionSwingLows,
+    [sessionSwingLows, replayActive, replayCutoff]
+  );
+  const replayWedges = useMemo(
+    () =>
+      replayActive && replayCutoff !== null
+        ? sessionWedges
+            .map((w) => ({ ...w, points: w.points.filter((p) => barTimeSec(p.ts) <= replayCutoff) }))
+            .filter((w) => w.points.length >= 2)
+        : sessionWedges,
+    [sessionWedges, replayActive, replayCutoff]
+  );
+
   const setupOptions = useMemo(() => {
     const set = new Set<string>();
     annotations.forEach((a) => set.add(a.setup_code));
@@ -429,13 +494,13 @@ function App() {
   }, [annotations]);
 
   const visibleAnnotations = useMemo(() => {
-    let list = sessionAnnotations;
+    let list = replayAnnotations;
     if (statusFilter === "active") list = list.filter((a) => a.status === "pending" || a.status === "confirmed");
     else if (statusFilter !== "all") list = list.filter((a) => a.status === statusFilter);
     if (directionFilter !== "all") list = list.filter((a) => a.direction === directionFilter);
     if (setupFilter !== "all") list = list.filter((a) => a.setup_code === setupFilter);
     return sortAnnotations(list);
-  }, [sessionAnnotations, statusFilter, directionFilter, setupFilter]);
+  }, [replayAnnotations, statusFilter, directionFilter, setupFilter]);
 
   const selected = useMemo(
     () => visibleAnnotations.find((a) => a.id === selectedId) ?? null,
@@ -448,7 +513,7 @@ function App() {
     }
   }, [visibleAnnotations, selectedId, wb?.has_data]);
 
-  const pendingAll = useMemo(() => sessionAnnotations.filter((a) => a.status === "pending"), [sessionAnnotations]);
+  const pendingAll = useMemo(() => replayAnnotations.filter((a) => a.status === "pending"), [replayAnnotations]);
   const nextPending = useMemo(() => {
     const rest = pendingAll.filter((a) => a.id !== selectedId);
     return sortAnnotations(rest)[0] ?? null;
@@ -463,11 +528,102 @@ function App() {
   const handleSessionChange = (next: SessionFilter) => {
     setSessionFilter(next);
     setClickedBar(null);
+    if (replayActive) {
+      setReplayIndex(0);
+      setReplayPlaying(false);
+    }
     const url = new URL(window.location.href);
     if (next === "all") url.searchParams.delete("session");
     else url.searchParams.set("session", next);
     window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   };
+
+  // Keep ?replay=1 in sync so a replay view can be shared/reloaded directly.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (replayActive) url.searchParams.set("replay", "1");
+    else url.searchParams.delete("replay");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [replayActive]);
+
+  useEffect(() => {
+    if (!replayActive || !replayPlaying || sessionBars.length === 0) return;
+    if (replayCursor >= sessionBars.length - 1) {
+      setReplayPlaying(false);
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setReplayIndex(Math.min(replayCursor + 1, sessionBars.length - 1)),
+      Math.max(40, Math.round(600 / replaySpeed))
+    );
+    return () => window.clearTimeout(timer);
+  }, [replayActive, replayPlaying, replayCursor, replaySpeed, sessionBars.length]);
+
+  const startReplay = useCallback(() => {
+    setReplayIndex(0);
+    setReplayPlaying(true);
+    setReplayActive(true);
+    setClickedBar(null);
+    setSelectedId(null);
+  }, []);
+
+  const exitReplay = useCallback(() => {
+    setReplayActive(false);
+    setReplayPlaying(false);
+    setReplayIndex(0);
+  }, []);
+
+  const stepReplay = useCallback(
+    (delta: number) => {
+      setReplayPlaying(false);
+      setReplayIndex((i) => Math.max(0, Math.min(sessionBars.length - 1, i + delta)));
+    },
+    [sessionBars.length]
+  );
+
+  const seekReplay = useCallback(
+    (next: number) => {
+      setReplayPlaying(false);
+      setReplayIndex(Math.max(0, Math.min(sessionBars.length - 1, next)));
+    },
+    [sessionBars.length]
+  );
+
+  const toggleReplayPlay = useCallback(() => {
+    if (replayPlaying) {
+      setReplayPlaying(false);
+      return;
+    }
+    if (replayCursor >= sessionBars.length - 1) setReplayIndex(0);
+    setReplayPlaying(true);
+  }, [replayPlaying, replayCursor, sessionBars.length]);
+
+  useEffect(() => {
+    if (!replayActive || modalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (
+        el &&
+        (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA" || el.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepReplay(1);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepReplay(-1);
+      } else if (e.code === "Space") {
+        e.preventDefault();
+        toggleReplayPlay();
+      } else if (e.key === "Escape") {
+        exitReplay();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [replayActive, modalOpen, stepReplay, toggleReplayPlay, exitReplay]);
 
   const resetFilters = () => {
     handleSessionChange("all");
@@ -477,11 +633,11 @@ function App() {
   };
 
   const lastCompleteBar = useMemo(() => {
-    for (let i = sessionBars.length - 1; i >= 0; i--) {
-      if (sessionBars[i].is_complete) return sessionBars[i];
+    for (let i = replayBars.length - 1; i >= 0; i--) {
+      if (replayBars[i].is_complete) return replayBars[i];
     }
     return null;
-  }, [sessionBars]);
+  }, [replayBars]);
 
   const openNewModal = () => {
     const bar = clickedBar && clickedBar.is_complete ? clickedBar : lastCompleteBar;
@@ -685,7 +841,7 @@ function App() {
           ) : (
             <>
               <div className="chart-header">
-                <PriceHeader summary={summary} bars={sessionBars} config={wb?.config} />
+                <PriceHeader summary={summary} bars={replayBars} config={wb?.config} replayMode={replayActive} />
                 <div className="chart-header-actions">
                   <button
                     className="btn btn-ghost btn-sm refresh-inline-btn"
@@ -816,10 +972,10 @@ function App() {
               </div>
 
               <ChartPanel
-                bars={sessionBars}
-                swingHighs={sessionSwingHighs}
-                swingLows={sessionSwingLows}
-                wedges={sessionWedges}
+                bars={replayBars}
+                swingHighs={replaySwingHighs}
+                swingLows={replaySwingLows}
+                wedges={replayWedges}
                 annotations={visibleAnnotations}
                 selected={selected}
                 showEma={showEma}
@@ -829,6 +985,22 @@ function App() {
                 viewRequest={viewRequest}
                 onSelectAnnotation={handleSelectAnnotation}
                 onBarClick={(bar) => setClickedBar(bar)}
+              />
+
+              <ReplayBar
+                active={replayActive}
+                playing={replayPlaying}
+                index={replayCursor}
+                total={sessionBars.length}
+                speed={replaySpeed}
+                currentBar={replayBars[replayBars.length - 1] ?? null}
+                prevBar={replayBars.length > 1 ? replayBars[replayBars.length - 2] : null}
+                onStart={startReplay}
+                onExit={exitReplay}
+                onTogglePlay={toggleReplayPlay}
+                onStep={stepReplay}
+                onSeek={seekReplay}
+                onSpeed={setReplaySpeed}
               />
 
               <div className="chart-footer">
@@ -916,7 +1088,7 @@ function App() {
             "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.5.1</span>
+        <span className="footer-right">Gold Brooks Workbench v0.6.0</span>
       </footer>
 
       <NewAnnotationModal

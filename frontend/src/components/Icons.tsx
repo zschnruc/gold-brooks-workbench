@@ -143,3 +143,44 @@ export const ExpandIcon = (p: IconProps) => (
     <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
   </svg>
 );
+
+export const PlayIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M7 4.5l12 7.5-12 7.5v-15z" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const PauseIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none" />
+    <rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const StepBackIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M18 5l-9 7 9 7V5z" fill="currentColor" stroke="none" />
+    <path d="M6 5v14" />
+  </svg>
+);
+
+export const StepForwardIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M6 5l9 7-9 7V5z" fill="currentColor" stroke="none" />
+    <path d="M18 5v14" />
+  </svg>
+);
+
+export const SkipBackIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M19 5l-8 7 8 7V5z" fill="currentColor" stroke="none" />
+    <path d="M5 5v14" />
+  </svg>
+);
+
+export const SkipForwardIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M5 5l8 7-8 7V5z" fill="currentColor" stroke="none" />
+    <path d="M19 5v14" />
+  </svg>
+);
