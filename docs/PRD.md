@@ -2,18 +2,18 @@
 
 | 字段 | 内容 |
 | --- | --- |
-| 文档版本 | v0.3.4 |
-| 日期 | 2026-12-21 |
+| 文档版本 | v0.4.0 |
+| 日期 | 2026-12-23 |
 | 项目代号 | Gold Brooks Workbench |
 | 产品形态 | 本地 Web 应用（单人使用） |
 | 标的与周期 | XAUUSD 现货黄金，5 分钟 K 线 |
-| 数据源 | 东方财富（`secid=122.XAU`，黄金/美元，5 分钟 K 线接口 `klt=5`；直连异常时用东方财富分时 `trends2` 1 分钟数据本地聚合成 5 分钟）为主；不可达时自动回退 CNBC 现货黄金（`XAU=`） |
+| 数据源 | TradingVue（`X:GOLD`，黄金现货/美元，5 分钟 K 线）为主；不可达时回退东方财富（`122.XAU`，含分时 `trends2` 聚合成 5 分钟），最后回退 CNBC 现货黄金（`XAU=`） |
 | 分析核心 | 移植 `pa_analyzer.py` 的 `AlBrooksPAAnalyzer` 规则逻辑 |
 | 辅助能力 | 人工确认 / 驳回 / 修改 / 手动新增（**不接入大模型**） |
 | 数据更新方式 | **手动刷新**；不自动轮询、不做实时推送 |
 | 交易日口径 | **北京时间自然日**（`Asia/Shanghai` 00:00–24:00） |
 | 版本管理 | Git 管理代码、文档与测试；行情、SQLite 不入库 |
-| 状态 | 实现基线（v0.3.4） |
+| 状态 | 实现基线（v0.4.0） |
 
 > 风险提示：本项目是图表学习与复盘工具，输出仅为规则分析结果与人工审核记录，不构成投资建议，不保证任何交易结果。
 
@@ -77,7 +77,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | 交易品种 | XAUUSD 现货黄金 | 东方财富“黄金/美元”，`secid=122.XAU` |
 | K 线周期 | 5 分钟 | `klt=5`；**不做实时更新**，手动刷新时以本地已保存的 K 线库为起点，只增量抓取缺失的最新 K 线 |
 | 数据刷新 | **手动刷新按钮** | 工作台顶部“刷新数据”与图表操作区“手动刷新”；无自动轮询、无实时推送 |
-| 数据源 | 东方财富 5 分钟 K 线接口为主（同源分时聚合为兜底），CNBC 现货黄金 5 分钟为备用 | 主源非官方接口，适配器 + IPv4 直连 + 缓存；5 分钟接口异常时改用东方财富分时聚合；主源不可达时自动回退 CNBC（`source=cnbc`），界面明示实际来源；不依赖成交量 |
+| 数据源 | TradingVue `X:GOLD` 为主，东方财富 `122.XAU` 次之（含分时聚合兜底），CNBC 现货黄金 5 分钟为最后备用 | 主源为非官方公开图表接口，适配器 + 本地缓存 + 增量同步；TradingVue 无本地数据且不可达时回退东方财富，再回退 CNBC；界面与导出明示实际来源；不依赖成交量 |
 | 分析逻辑 | `pa_analyzer.py` 的规则逻辑 | H/L 计数、K 线分类、摆动点、楔形、EMA20、市场周期 |
 | 产品形态 | 本地 Web 应用 | FastAPI + React + TypeScript + Lightweight Charts |
 | 标注来源 | 规则分析 + 人工审核 + 手动新增 | **不接入大模型**；保留手动新增（P0） |
@@ -94,8 +94,8 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 
 - **用户**：熟悉 Al Brooks 基础概念的个人交易者/学习者，关注黄金 5 分钟图，能本地启动应用。
 - **主流程**：打开工作台 → 点击“抓取数据” → 规则分析自动生成标注 → 在图上查看并逐条审核 → 确认/驳回/修改/备注/手动新增 → 查看统计 → 导出 JSON/CSV。
-- **刷新数据**：需要更新行情时点击“刷新数据 / 手动刷新”，先读取本地已保存的 5 分钟 K 线库，仅向东方财富增量请求尚未抓到的最新一段，合并后重跑规则分析；页面不会自动更新。
-- **数据源失败时**：东方财富失败自动回退 CNBC 备用源并提示；仅当主备源均失败才报错；已有对应缓存时使用缓存并标记；可手动加载演示数据继续体验。
+- **刷新数据**：需要更新行情时点击“刷新数据 / 手动刷新”，先读取本地已保存的 5 分钟 K 线库，仅向主数据源（TradingVue，必要时东方财富）增量请求尚未抓到的最新一段，合并后重跑规则分析；页面不会自动更新。
+- **数据源失败时**：按 TradingVue → 东方财富 → CNBC 顺序自动回退并提示实际来源；已有本地库时优先返回本地数据并标记；仅当全部来源均失败且无缓存才报错；可手动加载演示数据继续体验。
 - **手动补标**：点击某根 K 线后点“新增标注”，由用户填写方向、结构、触发/止损/目标，系统校验并保存。
 
 ---
@@ -104,7 +104,12 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 
 ### 5.1 抓取
 
-- **东方财富 5 分钟 K 线接口（主路径）**：`GET https://push2his.eastmoney.com/api/qt/stock/kline/get`
+- **TradingVue 5 分钟 K 线接口（主路径，v0.4.0）**：`GET https://mkt.tradingvue.com/v1/X/other/spechisperiodkline`
+  - 参数：`select=date,open,high,low,close,volume,tradeDay`、`period=5`、`code=GOLD`（黄金现货/美元）、`type=min`、`exempt=0`、`dtbeocflag=open`、`begin=-N`（取最近 N 根，可带当前未完成 K 线）。
+  - 返回：`data.kline` 每行 `[时间, 开盘, 最高, 最低, 收盘, 成交量, tradeDay]`，时间为交易所时区 `Europe/Athens` 的 `YYYYMMDDHHMMSS`（冬令时 UTC+2、夏令时 UTC+3），程序按 `ZoneInfo("Europe/Athens")` 转成 UTC 再换算为北京时间键，沿用既有归一化与北京时间自然日口径；`volume` 为成交量，仅保存不参与分析。
+  - 请求头带浏览器 UA、`Referer: https://www.tradingvue.com/` 与 `Origin`；通过 `httpx` 访问。
+  - **本地保存与增量同步**：统一本地库 `data/cache/tradingvue_X_GOLD_5m_local.json`；首次（或 `force_refresh=true`）全量拉取最近 `FULL_BARS=1500` 根并保存，同时把原始响应保存到 `data/cache/tradingvue_X_GOLD_5m_last_response.json`。后续刷新以本地最新 K 线时间为起点计算缺口 `missing`，请求 `begin=-max(6, min(missing+3, 288))` 根并做 `bars_added` / `bars_updated` 合并；最新 K 线未收盘（`cache_reason=up_to_date`）、无新数据（5 / 15 / 30 分钟退避）或失败退避期（60 / 180 / 300 / 600 / 900 秒）内不发请求；增量失败直接返回本地库（`sync_mode=local_only`、`cache_reason=network_error`），只有本地库为空且网络失败时才抛出错误交给下一数据源。`meta.fetch_mode=tradingvue_5m` / `local_cache`，`meta.sync_mode=full` / `incremental` / `local_only`。
+- **东方财富 5 分钟 K 线接口（回退路径）**：`GET https://push2his.eastmoney.com/api/qt/stock/kline/get`
   - 参数：`secid=122.XAU`、`ut=fa5fd1943c7b386f172d6893dbfba10b`、`klt=5`、`fqt=0`、`lmt=2000`、`end=20500101`、`fields1=f1,f2,f3,f4,f5,f6`、`fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61`。
   - 返回顺序：`时间, 开盘, 收盘, 最高, 最低, 成交量, 成交额, 振幅, 涨跌幅, 涨跌额, 换手率`。**开盘后是收盘，不是最高。**
   - 请求头带浏览器 UA 和 Referer；查询串保留原始逗号；用 IPv4 直连 + 正确 TLS SNI，避开 IPv6/代理导致的空响应；空响应视为频控，立即停止重试该接口。
@@ -117,7 +122,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
   - **失败退避与本地优先**：增量请求失败时不再连带请求 `trends2`、也不切换到 CNBC，直接返回本地库（`from_cache=true`、`cache_reason=network_error`、`sync_mode=local_only`），按 180 / 600 / 900 / 1200 / 1800 秒递增退避；工作日内且本地最新 K 线落后超过 30 分钟时，才额外尝试一次 `trends2` 分时补齐（`sync_mode=incremental_resampled`，`meta.fetch_mode=trends2_resampled_5m`）。`force_refresh` 全量失败且本地库存在时同样回退本地库。
   - 原始响应缓存仍保留：`data/cache/eastmoney_122_XAU_5m.json`（全量 5 分钟响应）、`eastmoney_122_XAU_trends_5d.json`（分时原始响应）、`eastmoney_122_XAU_5m_resampled.json`（分时聚合结果）；入库后的 K 线、标注与抓取记录保存在 `data/workbench.sqlite`。
 - **备用源 CNBC**：`GET https://ts-api.cnbc.com/harmony/app/charts/5D.json?symbol=XAU=`，取 `barData.priceBars`（5 个交易日左右的 5 分钟 OHLC，`volume` 为 0）；用 `tradeTimeinMills` 换算北京时间并下取整到 5 分钟桶起点；剔除北京时间周六/周日记录后，仍按北京时间自然日取最近 3 日。原始响应缓存到 `data/cache/cnbc_XAU_5d.json`。
-- 主备源实际来源写入 `fetch_runs.source`（`eastmoney` / `cnbc`），主源失败原因保留在 `meta.errors` 与界面提示中；`fetch_runs` 记录状态与来源。东方财富两条路径都归属 `source=eastmoney`，以 `meta.fetch_mode` 区分 `kline_5m` / `trends2_resampled_5m` / `local_cache`，以 `meta.sync_mode` 区分 `full` / `incremental` / `incremental_resampled` / `local_only`，以 `meta.cache_reason` 区分 `up_to_date` / `network_error`。只有本地库为空且主源确实不可用时才进入 CNBC 备用源。
+- 多源调度顺序：**TradingVue `X:GOLD` → 东方财富 `122.XAU` → CNBC `XAU=`**。实际来源写入 `fetch_runs.source`（`tradingvue` / `eastmoney` / `cnbc`），前序源失败原因保留在 `meta.errors` / `meta.primary_errors` 与界面提示中。各数据源维护自己的本地库（`tradingvue_X_GOLD_5m_local.json`、`eastmoney_122_XAU_5m_local.json`），刷新失败时优先返回各自本地库，只有本地库为空且网络失败才进入下一数据源；入库时整表替换为当前来源数据，避免不同来源价格混用。以 `meta.fetch_mode` 区分 `tradingvue_5m` / `kline_5m` / `trends2_resampled_5m` / `local_cache`，`meta.sync_mode` 区分 `full` / `incremental` / `incremental_resampled` / `local_only`，`meta.cache_reason` 区分 `up_to_date` / `network_error`。
 - 仅当主源与备用源均不可用且无缓存时返回用户可读错误。
 - 只有调用 `POST /api/data/fetch`（手动刷新）或 `POST /api/data/demo` 时才更新数据，服务端不设定时任务。
 
@@ -233,7 +238,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 - 一键抓取最近 3 个北京时间自然日，返回交易日、K 线数、缺口、未完成数、来源、缓存状态、数据指纹。
 - **手动刷新**：工作台顶部提供“刷新数据”按钮，图表操作区提供“手动刷新”按钮；点击后以本地已保存的 5 分钟 K 线库为起点，只向东方财富增量请求缺失的最新 K 线并重跑规则分析；本地已是最新或处于退避期时只提示“本地已是最新/使用本地数据”，不发起网络请求。页面加载、停留期间均不自动刷新，也不做定时轮询连续/并发点击时后端按顺序串行处理，同一时刻只有一次抓取流程会访问东方财富，避免并发请求触发频控。
 - 抓取成功自动入库、自动运行规则分析、自动更新待审核标注。
-- 主源失败自动回退 CNBC 并提示实际来源；主备源均失败才可读报错；有缓存则回退缓存；提供“加载演示数据”（合成数据，界面明确标注 `demo`）。
+- TradingVue 失败自动按顺序回退东方财富、CNBC 并提示实际来源；本地库存在时优先返回本地数据；全部来源均失败才可读报错；提供“加载演示数据”（合成数据，界面明确标注 `demo`）。
 - 数据状态条始终可见：来源、日期范围、K 线数、异常缺口、指纹、抓取时间。
 
 ### F2 图表工作台（P0）
@@ -354,7 +359,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 
 | 编号 | 验收标准 |
 | --- | --- |
-| AC-01 | 东方财富抓取成功，或失败时自动回退 CNBC 备用源并标记 `source=cnbc`、或正确回退缓存；返回最近 3 个 `session_date`；无重复、升序、OHLC 合法；主备源均失败有可读错误 |
+| AC-01 | TradingVue 抓取成功并标记 `source=tradingvue`，或不可达时依次回退东方财富 / CNBC 并标记实际来源、或正确回退本地库；返回最近 3 个 `session_date`；无重复、升序、OHLC 合法；全部来源均失败有可读错误 |
 | AC-02 | `session_date` 按北京时间自然日切分（16:00 UTC 为次日 00:00 边界）；缺口分为 `session_break` / `intraday_gap`；未完成 K 线不参与分析 |
 | AC-03 | 规则分析器单测：K 线分类阈值、EMA20、H/L 计数顺序、摆动点、楔形识别、市场周期均与 `pa_analyzer.py` 逻辑一致 |
 | AC-04 | 规则标注含正确信号/入场/触发/止损/T1/T2；Hn/Ln 标注由 `h_setup/l_setup` 生成；楔形标注使用确认 K 线，无未来数据 |
@@ -386,7 +391,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 
 | 风险 | 应对 |
 | --- | --- |
-| 东方财富非官方接口在本机网络可能被重置/限流 | IPv4 直连、单次请求避免频控；5 分钟 K 线接口异常时改用东方财富分时 `trends2` 聚合成 5 分钟；主源整体失败再回退 CNBC 现货黄金（`XAU=`）；对应缓存回退；界面/导出标注实际来源；可读错误；演示数据；刷新接口加线程锁串行化，连续/并发点击只产生一次网络探测，失败后进入 180/600/900/1200/1800 秒退避，直接返回本地已保存 K 线 |
+| 行情源为非官方公开接口，可能限流、改参数或不可达 | TradingVue 为主源，首次抓取后落本地库并仅增量请求；失败退避并返回本地库；TradingVue 无本地数据时回退东方财富（IPv4 直连 + 分时聚合兜底）与 CNBC 现货黄金（`XAU=`）；界面/导出标注实际来源；可读错误；演示数据；刷新接口加线程锁串行化，连续/并发点击同一时刻只产生一次网络探测 |
 | 源时间戳是 K 线开始还是结束 | 按 K 线开始时间解释，并用 `ts+5m <= now` 判断未完成 |
 | `pa_analyzer.py` 原逻辑针对日线，5 分钟噪声下信号可能偏多 | 保持原逻辑不改阈值；界面筛选、人工审核；后续再做参数化 |
 | 摆动点/楔形依赖右侧确认 | 楔形信号取确认 K 线；摆动点只用于展示与上下文，不用于已确认前的前瞻交易 |
@@ -411,3 +416,4 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | v0.3.3 | 2026-12-21 | 东方财富数据源改为本地优先的增量同步：首次抓取全量保存到 `eastmoney_122_XAU_5m_local.json`，之后只请求缺失的最新 K 线并合并；未收盘/无变化/失败时退避且不发请求，失败直接返回本地库而不再重复抓全量或切 CNBC |
 | v0.3.4 | 2026-12-21 | 刷新接口并发串行化：`/api/data/fetch` 加线程锁，连续/并发点击同一时刻只允许一次抓取流程访问东方财富；实测东财频控空响应持续 15 分钟以上，失败退避调整为 180/600/900/1200/1800 秒，退避期内直接返回本地数据 |
 | v0.3.2 | 2026-12-21 | 确认东方财富现货黄金 5 分钟接口 `kline/get?secid=122.XAU&klt=5`；修复 IPv4/SNI 直连与逗号查询串；接口被频控时改用东方财富 `trends2` 1 分钟分时聚合成 5 分钟并本地保存；CNBC 仅作最后备用 |
+| v0.4.0 | 2026-12-23 | 新增 TradingVue 数据源并升为主源：`mkt.tradingvue.com/v1/X/other/spechisperiodkline?code=GOLD&period=5&type=min`，交易所时区 `Europe/Athens` 转北京时间，本地库 `tradingvue_X_GOLD_5m_local.json` 本地优先 + 增量同步；调度顺序改为 TradingVue → 东方财富 → CNBC，界面/导出标注实际来源 |

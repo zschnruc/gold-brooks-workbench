@@ -1,15 +1,15 @@
 # Gold Brooks Workbench
 
-XAUUSD 5 分钟 K 线 + Al Brooks 价格行为标注工作台（v0.3.4）。
+XAUUSD 5 分钟 K 线 + Al Brooks 价格行为标注工作台（v0.4.0）。
 
 手动抓取最近 3 个**北京时间自然日**的现货黄金 5 分钟 K 线，按照 **`pa_analyzer.py` 的 Al Brooks 分析逻辑**识别 H/L 回调入场、楔形反转、摆动点与市场周期，自动补全触发价、止损、T1/T2 目标并模拟触发结果；支持人工确认 / 驳回 / 修改 / 手动新增、审计日志、统计与 JSON / CSV 导出。不做大模型点评，也不做实时推送或自动轮询。
 
 ## 核心特性
 
-- **数据源（本地优先 + 增量同步）**：优先东方财富 `secid=122.XAU`（黄金/美元）5 分钟 K 线接口 `push2his.eastmoney.com/api/qt/stock/kline/get?klt=5`；首次抓取全量保存到 `data/cache/eastmoney_122_XAU_5m_local.json`，之后刷新只按本地最新 K 线时间请求缺失的最新一段（`lmt=缺失根数+3`，最少 6 根）并合并进本地库；最新 K 线未收盘、上次检查无新数据或处于失败退避期时不发网络请求。首次抓取时该接口被频控/空响应，才改用同源分时接口 `trends2/get` 的 1 分钟数据在本地聚合成 5 分钟 K 线（`meta.fetch_mode=trends2_resampled_5m`）；只有本地库为空且东方财富整体不可达时才回退 **CNBC 现货黄金 `XAU=`**（`source=cnbc`）。东方财富请求使用 IPv4 直连 + TLS SNI，入库数据保存在 `data/workbench.sqlite`。
+- **数据源（本地优先 + 增量同步）**：优先 **TradingVue `X:GOLD`（黄金现货/美元）** 公开图表接口 `mkt.tradingvue.com/v1/X/other/spechisperiodkline?period=5&code=GOLD&type=min&begin=-N`，其时间为交易所时区 `Europe/Athens`，程序转成北京时间后沿用统一口径；首次抓取最近 1500 根保存到 `data/cache/tradingvue_X_GOLD_5m_local.json`（原始响应在 `tradingvue_X_GOLD_5m_last_response.json`），之后刷新只请求缺失的最新 K 线（`begin=-(缺失+3)`，最少 6 根、最多 288 根）并合并；最新 K 线未收盘、无新数据或处于退避期时不发网络请求。TradingVue 没有本地库且请求失败时，回退东方财富 `122.XAU`（`kline/get?klt=5`，失败再用分时 `trends2` 聚合成 5 分钟，本地库 `eastmoney_122_XAU_5m_local.json`），最后回退 **CNBC 现货黄金 `XAU=`**（`source=cnbc`）。入库数据保存在 `data/workbench.sqlite`。
 - **交易日口径**：**北京时间自然日**（`Asia/Shanghai` 00:00–24:00），界面显示北京时间。
 - **手动刷新**：工作台顶部与图表操作区都有“刷新数据 / 手动刷新”按钮；只有点击时才以本地库为起点增量抓取缺失 K 线并重跑规则分析，不自动轮询、不做实时推送。
-- **并发保护**：手动刷新接口在服务端串行化；连续快速点击或并发请求时，同一时刻只有一次抓取流程会访问东方财富，失败后进入退避并直接返回本地已保存数据。
+- **并发保护**：手动刷新接口在服务端串行化；连续快速点击或并发请求时，同一时刻只有一次抓取流程会访问行情源，失败后进入退避并直接返回本地已保存数据。
 - **规则核心**：从 `pa_analyzer.py` 逐行移植，包含：
   - EMA20 背景（等价 `ewm(span=20, adjust=False)`）
   - K 线分类（`body/range ≥ 0.45` 趋势 K、`< 0.25` Doji、其余区间 K）
@@ -73,7 +73,7 @@ cd ..
 cp .env.example .env
 ```
 
-不创建 `.env` 也可以运行：默认优先抓取东方财富 `122.XAU` 的 5 分钟 K 线，不可达时自动回退 CNBC `XAU=`。本项目不接入大模型，无需任何 API Key。若从 v0.2 升级，建议删除旧的 `data/workbench.sqlite` 后重新加载演示数据或抓取（旧库不会影响新代码运行，但保留旧的 `session_date` 与无用 AI 列）。
+不创建 `.env` 也可以运行：默认优先抓取 TradingVue `X:GOLD` 的 5 分钟 K 线，不可达时依次回退东方财富 `122.XAU` 与 CNBC `XAU=`。本项目不接入大模型，无需任何 API Key。若从 v0.2 升级，建议删除旧的 `data/workbench.sqlite` 后重新加载演示数据或抓取（旧库不会影响新代码运行，但保留旧的 `session_date` 与无用 AI 列）。
 
 ### 3. 启动后端
 
@@ -132,7 +132,7 @@ npm run build
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/health` | 健康检查、数据状态 |
-| POST | `/api/data/fetch` | 手动刷新：抓取数据并重新分析；优先东方财富，失败自动回退 CNBC（body 可传 `days`、`force_refresh`） |
+| POST | `/api/data/fetch` | 手动刷新：抓取数据并重新分析；优先 TradingVue，失败依次回退东方财富、CNBC（body 可传 `days`、`force_refresh`） |
 | POST | `/api/data/demo` | 生成并加载合成演示数据 |
 | GET | `/api/workbench` | 一次性获取汇总、K 线、摆动点、楔形、标注、统计与配置 |
 | GET | `/api/bars` | K 线列表 |

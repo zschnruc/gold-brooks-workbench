@@ -85,7 +85,7 @@ function EmptyState({
           </button>
         </div>
         <div className="empty-steps">
-          <span><i>01</i> 抓取东方财富 122.XAU</span>
+          <span><i>01</i> 抓取 TradingVue X:GOLD</span>
           <span><i>02</i> 规则识别 H/L 与楔形</span>
           <span><i>03</i> 人工确认 · 手动新增标注</span>
         </div>
@@ -241,6 +241,9 @@ function App() {
     };
   }, []);
 
+  const sourceName = (src?: string) =>
+    src === "tradingvue" ? "TradingVue" : src === "eastmoney" ? "东方财富" : src === "cnbc" ? "CNBC" : "行情源";
+
   const afterDataLoaded = useCallback(
     (
       data: Workbench,
@@ -248,6 +251,7 @@ function App() {
         demo?: boolean;
         cached?: boolean;
         fallback?: boolean;
+        source?: string;
         eastmoneyMode?: string;
         cacheReason?: string;
         syncMode?: string;
@@ -270,17 +274,23 @@ function App() {
         setBanner({ type: "info", message: "当前加载的是合成演示数据（source=demo），仅用于体验工作台与规则标注，不代表真实黄金行情。" });
         showToast({ type: "success", message: `演示数据已加载：${data.summary.bar_count} 根 K 线，${n} 条规则标注` });
       } else if (opts.fallback) {
+        const isEastmoneyFallback = opts.source === "eastmoney";
         setBanner({
           type: "info",
-          message: `东方财富接口当前不可达，本次已自动改用备用数据源 CNBC 现货黄金（XAU=）的 5 分钟 K 线，仍按北京时间自然日分析。`,
+          message: isEastmoneyFallback
+            ? "TradingVue 接口当前不可达，本次已自动改用东方财富（122.XAU）的 5 分钟 K 线，仍按北京时间自然日分析。"
+            : "TradingVue 与东方财富接口当前不可达，本次已自动改用备用数据源 CNBC 现货黄金（XAU=）的 5 分钟 K 线，仍按北京时间自然日分析。",
         });
-        showToast({ type: "success", message: `已通过 CNBC 备用源抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注` });
+        showToast({
+          type: "success",
+          message: `已通过${isEastmoneyFallback ? "东方财富" : "CNBC 备用源"}抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注`,
+        });
       } else if (opts.cached) {
         const reason = opts.cacheReason || "network_error";
         if (reason === "up_to_date") {
           setBanner({
             type: "info",
-            message: "本地已保存的 5 分钟 K 线已是最新，本次没有重复请求东方财富；下次只在新的 5 分钟 K 线收盘后才增量补齐。",
+            message: `本地已保存的 5 分钟 K 线已是最新，本次没有重复请求${sourceName(opts.source)}；下次只在新的 5 分钟 K 线收盘后才增量补齐。`,
           });
           showToast({ type: "info", message: `本地已是最新：${data.summary.bar_count} 根 K 线，${n} 条规则标注（未发起网络请求）` });
         } else {
@@ -290,7 +300,7 @@ function App() {
               : fmtDateTime(data.summary.fetched_at);
           setBanner({
             type: "info",
-            message: `东方财富增量接口暂不可用（可能触发频控），已继续使用本地保存的数据（本地更新于 ${localUpdated}），稍后会自动重试，不会重复抓全量。`,
+            message: `${sourceName(opts.source)}增量接口暂不可用（可能触发频控或接口异常），已继续使用本地保存的数据（本地更新于 ${localUpdated}），稍后会自动重试，不会重复抓全量。`,
           });
           showToast({ type: "info", message: `使用本地数据：${data.summary.bar_count} 根 K 线，${n} 条规则标注` });
         }
@@ -309,7 +319,7 @@ function App() {
             message:
               added > 0
                 ? `增量更新 +${added} 根 K 线（本次仅请求最新 ${opts.deltaRequested ?? "?"} 根），当前共 ${data.summary.bar_count} 根，生成 ${n} 条规则标注`
-                : `已向东方财富增量检查（最新 ${opts.deltaRequested ?? "?"} 根），暂无新 K 线，当前共 ${data.summary.bar_count} 根`,
+                : `已向${sourceName(opts.source)}增量检查（最新 ${opts.deltaRequested ?? "?"} 根），暂无新 K 线，当前共 ${data.summary.bar_count} 根`,
           });
         } else {
           showToast({ type: "success", message: `已抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注` });
@@ -328,7 +338,8 @@ function App() {
       afterDataLoaded(data, {
         cached: Boolean(data.ingest?.from_cache),
         cacheReason: typeof data.ingest?.cache_reason === "string" ? data.ingest.cache_reason : undefined,
-        fallback: data.summary.source === "cnbc",
+        fallback: data.summary.source === "eastmoney" || data.summary.source === "cnbc",
+        source: data.summary.source ?? undefined,
         eastmoneyMode: typeof data.ingest?.meta?.fetch_mode === "string" ? data.ingest.meta.fetch_mode : undefined,
         syncMode: typeof data.ingest?.meta?.sync_mode === "string" ? data.ingest.meta.sync_mode : undefined,
         barsAdded: typeof data.ingest?.meta?.bars_added === "number" ? data.ingest.meta.bars_added : undefined,
@@ -495,12 +506,16 @@ function App() {
     <span className="source-chip demo" title="合成演示数据，不代表真实行情">
       <i /> 演示数据
     </span>
+  ) : summary?.source === "tradingvue" ? (
+    <span className="source-chip" title="TradingVue 行情 · X:GOLD（黄金现货/美元 5 分钟 K 线；首次抓取后保存在本地，之后只增量请求缺失的最新 K 线）">
+      <i /> TradingVue · X:GOLD
+    </span>
   ) : summary?.source === "eastmoney" ? (
-    <span className="source-chip" title="东方财富行情 · secid=122.XAU（5 分钟 K 线接口 klt=5；首次抓取后保存在本地，之后只增量请求缺失的最新 K 线；直连不可用时用东方财富 1 分钟分时聚合成 5 分钟）">
+    <span className="source-chip fallback" title="TradingVue 不可达时的回退源：东方财富 122.XAU（5 分钟 K 线接口 klt=5；首次抓取后保存在本地，之后只增量请求缺失的最新 K 线）">
       <i /> 东方财富 · 122.XAU
     </span>
   ) : summary?.source === "cnbc" ? (
-    <span className="source-chip fallback" title="东方财富接口不可达时的备用源：CNBC 现货黄金 XAU= 5 分钟 K 线">
+    <span className="source-chip fallback" title="TradingVue 与东方财富均不可达时的最后备用源：CNBC 现货黄金 XAU= 5 分钟 K 线">
       <i /> CNBC 备用源 · XAU=
     </span>
   ) : null;
@@ -550,7 +565,7 @@ function App() {
             className="btn btn-primary"
             onClick={handleFetch}
             disabled={fetching}
-            title="手动刷新：以本地已保存的 5 分钟 K 线为起点，只向东方财富增量请求尚未抓到的最新 K 线并重新分析；未收盘或处于退避期时不发请求（不自动轮询、不做实时推送）"
+            title="手动刷新：以本地已保存的 5 分钟 K 线为起点，只向 TradingVue（X:GOLD，失败时回退东方财富/CNBC）增量请求尚未抓到的最新 K 线并重新分析；未收盘或处于退避期时不发请求（不自动轮询、不做实时推送）"
           >
             <RefreshIcon size={15} className={fetching ? "spin" : ""} />
             {fetching ? "刷新中…" : hasData ? "刷新数据" : "抓取数据"}
@@ -785,9 +800,11 @@ function App() {
             <>
               {summary.is_demo
                 ? "合成演示数据"
-                : summary.source === "cnbc"
-                  ? "CNBC 备用源 XAU="
-                  : "东方财富 122.XAU"}{" "}
+                : summary.source === "tradingvue"
+                  ? "TradingVue X:GOLD"
+                  : summary.source === "cnbc"
+                    ? "CNBC 备用源 XAU="
+                    : "东方财富 122.XAU"}{" "}
               · 数据指纹 {summary.data_hash_short || "—"} ·{" "}
               {summary.fetched_at ? `抓取于 ${fmtShort(summary.fetched_at)}` : "—"}
               {summary.intraday_gap_count > 0 ? ` · 盘内缺口 ${summary.intraday_gap_count}` : ""}
@@ -796,7 +813,7 @@ function App() {
             "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.3.4</span>
+        <span className="footer-right">Gold Brooks Workbench v0.4.0</span>
       </footer>
 
       <NewAnnotationModal

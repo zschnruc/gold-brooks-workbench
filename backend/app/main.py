@@ -29,7 +29,7 @@ from .services.workbench_service import (
     update_annotation,
 )
 
-app = FastAPI(title="Gold Brooks Workbench", version="0.3.4")
+app = FastAPI(title="Gold Brooks Workbench", version="0.4.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -122,6 +122,8 @@ def health() -> dict[str, Any]:
         "db": "ok",
         "has_data": has_data,
         "data_source": source["source"] if source else None,
+        "primary_source": "tradingvue",
+        "tradingvue_symbol": "X:GOLD",
         "eastmoney_secid": settings.eastmoney_secid,
     }
 

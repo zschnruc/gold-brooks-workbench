@@ -86,30 +86,29 @@ def test_cnbc_rows_keep_last_three_beijing_trading_days():
     assert normalized.source == "cnbc"
 
 
-def test_fetch_market_data_falls_back_to_cnbc(monkeypatch):
-    def fake_primary(settings, force_refresh=False):
-        raise DataFetchError("东方财富连接被断开", "DATA_FETCH_FAILED")
-
-    def fake_fallback(settings):
+def test_fetch_market_data_prefers_tradingvue(monkeypatch):
+    def fake_tv(settings, force_refresh=False):
         return [{"time": "2026-12-21 07:00", "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 0}], {
             "from_cache": False,
             "fetched_at": "2026-12-21T12:00:00Z",
-            "meta": {"provider": "CNBC"},
+            "meta": {"provider": "TradingVue", "name": "黄金现货/美元"},
             "errors": [],
         }
 
-    monkeypatch.setattr(market_data, "fetch_raw_klines", fake_primary)
-    monkeypatch.setattr(market_data, "fetch_cnbc_klines", fake_fallback)
-    rows, meta = market_data.fetch_market_data(settings=object(), force_refresh=True)
+    monkeypatch.setattr(market_data, "fetch_tradingvue_klines", fake_tv)
+    monkeypatch.setattr(market_data, "fetch_raw_klines", lambda *a, **k: pytest.fail("should not call Eastmoney"))
+    monkeypatch.setattr(market_data, "fetch_cnbc_klines", lambda settings: pytest.fail("should not call CNBC"))
+    rows, meta = market_data.fetch_market_data(settings=object())
     assert len(rows) == 1
-    assert meta["source"] == "cnbc"
-    assert meta["fallback"] is True
-    assert "东方财富连接被断开" in meta["primary_errors"][0]
-    assert any("东方财富主源失败" in e for e in meta["errors"])
+    assert meta["source"] == "tradingvue"
+    assert meta["fallback"] is False
 
 
-def test_fetch_market_data_prefers_eastmoney(monkeypatch):
-    def fake_primary(settings, force_refresh=False):
+def test_fetch_market_data_falls_back_to_eastmoney(monkeypatch):
+    def fake_tv(settings, force_refresh=False):
+        raise DataFetchError("TradingVue 连接被重置", "DATA_NETWORK_ERROR")
+
+    def fake_em(settings, force_refresh=False):
         return [{"time": "2026-12-21 07:00", "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 0}], {
             "from_cache": False,
             "fetched_at": "2026-12-21T12:00:00Z",
@@ -117,22 +116,60 @@ def test_fetch_market_data_prefers_eastmoney(monkeypatch):
             "errors": [],
         }
 
-    monkeypatch.setattr(market_data, "fetch_raw_klines", fake_primary)
-    monkeypatch.setattr(market_data, "fetch_cnbc_klines", lambda settings: pytest.fail("should not call fallback"))
-    _, meta = market_data.fetch_market_data(settings=object())
+    monkeypatch.setattr(market_data, "fetch_tradingvue_klines", fake_tv)
+    monkeypatch.setattr(market_data, "fetch_raw_klines", fake_em)
+    monkeypatch.setattr(market_data, "fetch_cnbc_klines", lambda settings: pytest.fail("should not call CNBC"))
+    rows, meta = market_data.fetch_market_data(settings=object())
+    assert len(rows) == 1
     assert meta["source"] == "eastmoney"
-    assert meta["fallback"] is False
+    assert meta["fallback"] is True
+    assert meta["fallback_from"] == "tradingvue"
+    assert "TradingVue 连接被重置" in meta["primary_errors"][0]
+    assert any("TradingVue 主源失败" in e for e in meta["errors"])
 
 
-def test_fetch_market_data_raises_when_both_fail(monkeypatch):
-    def boom(settings, force_refresh=False):
+def test_fetch_market_data_falls_back_to_cnbc(monkeypatch):
+    def fake_tv(settings, force_refresh=False):
+        raise DataFetchError("TradingVue 不可达", "DATA_FETCH_FAILED")
+
+    def fake_em(settings, force_refresh=False):
+        raise DataFetchError("东方财富连接被断开", "DATA_FETCH_FAILED")
+
+    def fake_cnbc(settings):
+        return [{"time": "2026-12-21 07:00", "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 0}], {
+            "from_cache": False,
+            "fetched_at": "2026-12-21T12:00:00Z",
+            "meta": {"provider": "CNBC"},
+            "errors": [],
+        }
+
+    monkeypatch.setattr(market_data, "fetch_tradingvue_klines", fake_tv)
+    monkeypatch.setattr(market_data, "fetch_raw_klines", fake_em)
+    monkeypatch.setattr(market_data, "fetch_cnbc_klines", fake_cnbc)
+    rows, meta = market_data.fetch_market_data(settings=object(), force_refresh=True)
+    assert len(rows) == 1
+    assert meta["source"] == "cnbc"
+    assert meta["fallback"] is True
+    assert meta["fallback_from"] == "tradingvue"
+    assert "TradingVue 不可达" in meta["primary_errors"][0]
+    assert "东方财富连接被断开" in meta["primary_errors"][1]
+    assert any("TradingVue 主源失败" in e for e in meta["errors"])
+    assert any("东方财富次源失败" in e for e in meta["errors"])
+
+
+def test_fetch_market_data_raises_when_all_fail(monkeypatch):
+    def boom_tv(settings, force_refresh=False):
+        raise DataFetchError("TradingVue 不可达", "DATA_FETCH_FAILED")
+
+    def boom_em(settings, force_refresh=False):
         raise DataFetchError("主源不可达", "DATA_FETCH_FAILED")
 
-    def boom2(settings):
+    def boom_cnbc(settings):
         raise DataFetchError("备用源不可达", "FALLBACK_FETCH_FAILED")
 
-    monkeypatch.setattr(market_data, "fetch_raw_klines", boom)
-    monkeypatch.setattr(market_data, "fetch_cnbc_klines", boom2)
+    monkeypatch.setattr(market_data, "fetch_tradingvue_klines", boom_tv)
+    monkeypatch.setattr(market_data, "fetch_raw_klines", boom_em)
+    monkeypatch.setattr(market_data, "fetch_cnbc_klines", boom_cnbc)
     with pytest.raises(DataFetchError) as exc:
         market_data.fetch_market_data(settings=object())
-    assert "东方财富与备用数据源 CNBC 均无法访问" in exc.value.message
+    assert "TradingVue、东方财富与备用数据源 CNBC 均无法访问" in exc.value.message
