@@ -61,34 +61,50 @@ def test_us_dst_boundaries():
 
 
 def test_gold_sessions_follow_us_dst_in_beijing_time():
-    # Winter (EST): Asia 06:00-14:00, Europe 14:00-21:00, US 21:00-next 02:00.
-    assert gold_session_for(parse_eastmoney_time("2026-12-21 05:55")) is None
-    assert gold_session_for(parse_eastmoney_time("2026-12-21 06:00")) == "asian"
-    assert gold_session_for(parse_eastmoney_time("2026-12-21 13:55")) == "asian"
-    assert gold_session_for(parse_eastmoney_time("2026-12-21 14:00")) == "european"
-    assert gold_session_for(parse_eastmoney_time("2026-12-21 20:55")) == "european"
-    assert gold_session_for(parse_eastmoney_time("2026-12-21 21:00")) == "us"
+    # Asia is fixed Beijing 09:00-15:00; US is RTH 09:30-16:00 New York.
+    # Winter (EST, UTC-5): US RTH = Beijing 22:30-next day 05:00.
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 08:55")) is None
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 09:00")) == "asian"
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 14:55")) == "asian"
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 15:00")) == "european"
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 22:25")) == "european"
+    assert gold_session_for(parse_eastmoney_time("2026-12-21 22:30")) == "us"
     assert gold_session_for(parse_eastmoney_time("2026-12-21 23:55")) == "us"
     assert gold_session_for(parse_eastmoney_time("2026-12-22 00:00")) == "us"
-    assert gold_session_for(parse_eastmoney_time("2026-12-22 01:55")) == "us"
-    assert gold_session_for(parse_eastmoney_time("2026-12-22 02:00")) is None
+    assert gold_session_for(parse_eastmoney_time("2026-12-22 04:55")) == "us"
+    assert gold_session_for(parse_eastmoney_time("2026-12-22 05:00")) is None
 
-    # Summer (EDT): Asia 07:00-15:00, Europe 15:00-20:00, US 20:00-next 04:00.
-    assert gold_session_for(parse_eastmoney_time("2026-07-15 06:55")) is None
-    assert gold_session_for(parse_eastmoney_time("2026-07-15 07:00")) == "asian"
+    # Summer (EDT, UTC-4): US RTH = Beijing 21:30-next day 04:00.
+    assert gold_session_for(parse_eastmoney_time("2026-07-15 08:55")) is None
+    assert gold_session_for(parse_eastmoney_time("2026-07-15 09:00")) == "asian"
+    assert gold_session_for(parse_eastmoney_time("2026-07-15 14:55")) == "asian"
     assert gold_session_for(parse_eastmoney_time("2026-07-15 15:00")) == "european"
-    assert gold_session_for(parse_eastmoney_time("2026-07-15 20:00")) == "us"
+    assert gold_session_for(parse_eastmoney_time("2026-07-15 21:25")) == "european"
+    assert gold_session_for(parse_eastmoney_time("2026-07-15 21:30")) == "us"
     assert gold_session_for(parse_eastmoney_time("2026-07-16 03:55")) == "us"
     assert gold_session_for(parse_eastmoney_time("2026-07-16 04:00")) is None
+
+
+def test_us_rth_boundaries_map_to_gold_session():
+    from zoneinfo import ZoneInfo
+
+    new_york = ZoneInfo("America/New_York")
+    for month, day in ((12, 21), (7, 15)):
+        for hour, minute in ((9, 30), (15, 55)):
+            assert gold_session_for(datetime(2026, month, day, hour, minute, tzinfo=new_york)) == "us"
+        for hour, minute in ((9, 25), (16, 0)):
+            assert gold_session_for(datetime(2026, month, day, hour, minute, tzinfo=new_york)) != "us"
 
 
 def test_gold_session_meta_reflects_season():
     winter = gold_session_meta(datetime(2026, 12, 21, tzinfo=timezone.utc))
     assert winter["season"] == "winter" and winter["dst"] is False
-    assert winter["windows"]["asian"]["text"] == "06:00–14:00"
-    assert winter["windows"]["us"]["text"] == "21:00–次日 02:00"
+    assert winter["windows"]["asian"]["text"] == "09:00–15:00"
+    assert winter["windows"]["european"]["text"] == "15:00–22:30"
+    assert winter["windows"]["us"]["text"] == "22:30–次日 05:00"
 
     summer = gold_session_meta(datetime(2026, 7, 15, tzinfo=timezone.utc))
     assert summer["season"] == "summer" and summer["dst"] is True
-    assert summer["windows"]["asian"]["text"] == "07:00–15:00"
-    assert summer["windows"]["us"]["text"] == "20:00–次日 04:00"
+    assert summer["windows"]["asian"]["text"] == "09:00–15:00"
+    assert summer["windows"]["european"]["text"] == "15:00–21:30"
+    assert summer["windows"]["us"]["text"] == "21:30–次日 04:00"

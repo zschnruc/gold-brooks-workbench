@@ -758,7 +758,10 @@ function App() {
                 </div>
                 <div className="session-note">
                   <span className="season-badge">{wb.config?.gold_sessions?.label ?? "北京时间"}</span>
-                  <span>随美国冬/夏令时自动切换 · 北京时间</span>
+                  <span>
+                    亚盘 {wb.config?.gold_sessions?.windows.asian.text ?? "09:00–15:00"} · 美盘{" "}
+                    {wb.config?.gold_sessions?.windows.us.text ?? "22:30–次日 05:00"}（美东 RTH 09:30–16:00）
+                  </span>
                   {sessionFilter !== "all" && (
                     <span className="session-note-active">
                       仅显示{goldSessionCN(sessionFilter)} {sessionBars.length} 根 K 线
@@ -913,7 +916,7 @@ function App() {
             "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.5.0</span>
+        <span className="footer-right">Gold Brooks Workbench v0.5.1</span>
       </footer>
 
       <NewAnnotationModal

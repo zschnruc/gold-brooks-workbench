@@ -7,21 +7,23 @@ from zoneinfo import ZoneInfo
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 UTC = timezone.utc
 
-# Gold trading sessions in Beijing time (UTC+8), switching with US daylight saving time.
+# Gold trading sessions in Beijing time (UTC+8).
+# Asia is fixed 09:00-15:00 Beijing. US is RTH 09:30-16:00 New York, so its
+# Beijing window shifts with US daylight saving time:
 # DST: second Sunday of March 07:00 UTC -> first Sunday of November 06:00 UTC.
-# Summer (EDT): Asia 07:00-15:00, Europe 15:00-20:00, US 20:00-next day 04:00.
-# Winter (EST): Asia 06:00-14:00, Europe 14:00-21:00, US 21:00-next day 02:00.
+# Summer (EDT, UTC-4): US RTH = Beijing 21:30-next day 04:00; Europe 15:00-21:30.
+# Winter (EST, UTC-5): US RTH = Beijing 22:30-next day 05:00; Europe 15:00-22:30.
 GOLD_SESSION_IDS = ("asian", "european", "us")
 SESSION_WINDOWS = {
     "summer": {
-        "asian": (7 * 60, 15 * 60, "07:00–15:00"),
-        "european": (15 * 60, 20 * 60, "15:00–20:00"),
-        "us": (20 * 60, 28 * 60, "20:00–次日 04:00"),
+        "asian": (9 * 60, 15 * 60, "09:00–15:00"),
+        "european": (15 * 60, 21 * 60 + 30, "15:00–21:30"),
+        "us": (21 * 60 + 30, 28 * 60, "21:30–次日 04:00"),
     },
     "winter": {
-        "asian": (6 * 60, 14 * 60, "06:00–14:00"),
-        "european": (14 * 60, 21 * 60, "14:00–21:00"),
-        "us": (21 * 60, 26 * 60, "21:00–次日 02:00"),
+        "asian": (9 * 60, 15 * 60, "09:00–15:00"),
+        "european": (15 * 60, 22 * 60 + 30, "15:00–22:30"),
+        "us": (22 * 60 + 30, 29 * 60, "22:30–次日 05:00"),
     },
 }
 
