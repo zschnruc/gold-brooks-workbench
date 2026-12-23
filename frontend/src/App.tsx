@@ -60,6 +60,21 @@ function initialReplayActive(): boolean {
   return new URLSearchParams(window.location.search).get("replay") === "1";
 }
 
+/** Optional 0-based bar index to start replay from, e.g. ?replay=1&bar=120. */
+function initialReplayIndex(): number {
+  const raw = new URLSearchParams(window.location.search).get("bar");
+  if (raw === null) return 0;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+function clearUrlBarParam(): void {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("bar")) return;
+  url.searchParams.delete("bar");
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
 function errMsg(e: unknown): string {
   if (e instanceof ApiError) return e.message;
   if (e instanceof Error) return e.message;
@@ -228,7 +243,7 @@ function App() {
   const [viewRequest, setViewRequest] = useState<{ mode: "recent" | "all"; token: number } | null>(null);
   const [replayActive, setReplayActive] = useState(initialReplayActive);
   const [replayPlaying, setReplayPlaying] = useState(initialReplayActive);
-  const [replayIndex, setReplayIndex] = useState(0);
+  const [replayIndex, setReplayIndex] = useState(initialReplayIndex);
   const [replaySpeed, setReplaySpeed] = useState(1);
   const [clickedBar, setClickedBar] = useState<Bar | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -532,6 +547,7 @@ function App() {
       setReplayIndex(0);
       setReplayPlaying(false);
     }
+    clearUrlBarParam();
     const url = new URL(window.location.href);
     if (next === "all") url.searchParams.delete("session");
     else url.searchParams.set("session", next);
@@ -560,6 +576,7 @@ function App() {
   }, [replayActive, replayPlaying, replayCursor, replaySpeed, sessionBars.length]);
 
   const startReplay = useCallback(() => {
+    clearUrlBarParam();
     setReplayIndex(0);
     setReplayPlaying(true);
     setReplayActive(true);
@@ -567,7 +584,35 @@ function App() {
     setSelectedId(null);
   }, []);
 
+  /** TradingView-style bar replay: click any candle to keep all earlier bars
+   *  and start stepping forward from that exact bar. */
+  const replayFromBar = useCallback(
+    (bar: Bar) => {
+      const idx = sessionBars.findIndex((b) => b.ts === bar.ts);
+      if (idx < 0) return;
+      setReplayIndex(idx);
+      setReplayPlaying(true);
+      setReplayActive(true);
+      setClickedBar(bar);
+      setSelectedId(null);
+    },
+    [sessionBars]
+  );
+
+  const handleBarClick = useCallback(
+    (bar: Bar) => {
+      setClickedBar(bar);
+      if (replayActive) replayFromBar(bar);
+    },
+    [replayActive, replayFromBar]
+  );
+
+  const startReplayFromClicked = useCallback(() => {
+    if (clickedBar) replayFromBar(clickedBar);
+  }, [clickedBar, replayFromBar]);
+
   const exitReplay = useCallback(() => {
+    clearUrlBarParam();
     setReplayActive(false);
     setReplayPlaying(false);
     setReplayIndex(0);
@@ -985,7 +1030,7 @@ function App() {
                 replayActive={replayActive}
                 viewRequest={viewRequest}
                 onSelectAnnotation={handleSelectAnnotation}
-                onBarClick={(bar) => setClickedBar(bar)}
+                onBarClick={handleBarClick}
               />
 
               <ReplayBar
@@ -996,7 +1041,9 @@ function App() {
                 speed={replaySpeed}
                 currentBar={replayBars[replayBars.length - 1] ?? null}
                 prevBar={replayBars.length > 1 ? replayBars[replayBars.length - 2] : null}
+                clickedBar={clickedBar}
                 onStart={startReplay}
+                onStartFromBar={startReplayFromClicked}
                 onExit={exitReplay}
                 onTogglePlay={toggleReplayPlay}
                 onStep={stepReplay}
@@ -1089,7 +1136,7 @@ function App() {
             "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.6.1</span>
+        <span className="footer-right">Gold Brooks Workbench v0.6.2</span>
       </footer>
 
       <NewAnnotationModal

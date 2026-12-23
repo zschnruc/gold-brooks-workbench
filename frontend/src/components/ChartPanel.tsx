@@ -138,6 +138,8 @@ export default function ChartPanel({
   onSelectRef.current = onSelectAnnotation;
   const onBarClickRef = useRef(onBarClick);
   onBarClickRef.current = onBarClick;
+  const replayActiveRef = useRef(replayActive);
+  replayActiveRef.current = replayActive;
 
   // In a session-only view, map the visible bars onto a continuous timeline so
   // hidden sessions do not leave huge empty gaps while keeping real timestamps
@@ -318,6 +320,9 @@ export default function ChartPanel({
       const bar = timeMapRef.current.barByPlot.get(Number(param.time));
       if (!bar) return;
       onBarClickRef.current(bar);
+      // In replay mode a click repositions the replay head; do not jump the view
+      // to an annotation on that bar (which would fight the replay pan logic).
+      if (replayActiveRef.current) return;
       const hits = annotationsRef.current.filter(
         (a) => a.signal_bar_ts === bar.ts || a.entry_bar_ts === bar.ts
       );
@@ -733,11 +738,16 @@ export default function ChartPanel({
             {hover.bar.ema20 !== null ? `EMA20 ${fmtPlainPrice(hover.bar.ema20)}` : "未完成 / 预热"}
             {hover.bar.bar_type_zh ? ` · ${hover.bar.bar_type_zh}` : ""}
           </div>
+          <div className="tt-replay">
+            {replayActive ? "点击从这根开始逐根回放" : "可从底部「从这根回放」开始"}
+          </div>
         </div>
       )}
       <div className="chart-hint">
         <span className="hint-dot" />
-        点击 K 线查看 OHLC 并选择信号 K 线；点击标注标记进入审核
+        {replayActive
+          ? "回放中：点击任意 K 线即从该根开始逐根回放，保留此前所有 K 线；空格播放/暂停，Esc 退出"
+          : "点击 K 线查看 OHLC 并选择信号 K 线，也可从该根开始回放；点击标注标记进入审核"}
         {compactSession ? " · 时段连续视图（已压缩非所选时段空白，刻度为真实北京时间）" : ""}
       </div>
     </div>

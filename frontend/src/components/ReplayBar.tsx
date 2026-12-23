@@ -19,7 +19,9 @@ interface Props {
   speed: number;
   currentBar: Bar | null;
   prevBar: Bar | null;
+  clickedBar: Bar | null;
   onStart: () => void;
+  onStartFromBar: () => void;
   onExit: () => void;
   onTogglePlay: () => void;
   onStep: (delta: number) => void;
@@ -35,7 +37,9 @@ export default function ReplayBar({
   speed,
   currentBar,
   prevBar,
+  clickedBar,
   onStart,
+  onStartFromBar,
   onExit,
   onTogglePlay,
   onStep,
@@ -48,8 +52,18 @@ export default function ReplayBar({
         <button type="button" className="replay-start" onClick={onStart} disabled={total === 0} title="从第一根 K 线开始逐根回放">
           <PlayIcon size={13} /> 逐根回放
         </button>
+        {clickedBar && (
+          <button
+            type="button"
+            className="replay-start replay-from-bar"
+            onClick={onStartFromBar}
+            title="保留此前所有 K 线，从点击选中的这根开始逐根回放"
+          >
+            <PlayIcon size={12} /> 从 {fmtShort(clickedBar.ts)} 回放
+          </button>
+        )}
         <span className="replay-idle-hint">
-          一根一根复盘 5 分钟 K 线；回放时只显示已走到的 K 线与标注，不剧透未来 · 快捷键 ← / → 单步，空格播放/暂停
+          点击图表任意 K 线可从该根开始逐根回放（保留此前所有 K 线），回放中也可随时点击切换起点 · ← / → 单步，空格播放/暂停
         </span>
       </div>
     );
@@ -63,7 +77,7 @@ export default function ReplayBar({
 
   return (
     <div className="replay-bar replay-active">
-      <span className="replay-tag">
+      <span className="replay-tag" title="点击图表任意 K 线可从该根开始逐根回放，保留此前所有 K 线">
         <i /> 回放中
       </span>
       <div className="replay-transport" role="group" aria-label="回放控制">

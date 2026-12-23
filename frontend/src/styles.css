@@ -918,6 +918,12 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.tt-replay {
+  margin-top: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--gold-deep);
+}
 .chart-hint {
   position: absolute;
   left: 12px;
@@ -978,6 +984,16 @@ code {
 .replay-start:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+.replay-from-bar {
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--ink-2);
+  border-color: var(--line-strong);
+}
+.replay-from-bar:hover:not(:disabled) {
+  background: #fff;
+  border-color: var(--gold);
+  color: var(--gold-deep);
 }
 .replay-idle-hint {
   font-size: 10.5px;
