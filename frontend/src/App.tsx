@@ -6,7 +6,9 @@ import NewAnnotationModal from "./components/NewAnnotationModal";
 import ReplayBar from "./components/ReplayBar";
 import TradeDock, { initialDockExpanded } from "./components/TradeDock";
 import FetchRangeMenu from "./components/FetchRangeMenu";
+import InstrumentMenu from "./components/InstrumentMenu";
 import LayersMenu from "./components/LayersMenu";
+import DrawingToolbar from "./components/DrawingToolbar";
 import StatsPanel from "./components/StatsPanel";
 import RulesPanel from "./components/RulesPanel";
 import ContextPanel from "./components/ContextPanel";
@@ -21,7 +23,15 @@ import {
   PlusIcon,
   RefreshIcon,
 } from "./components/Icons";
-import { api, ApiError, exportUrl } from "./lib/api";
+import { api, ApiError, exportUrl, setActiveSymbol } from "./lib/api";
+import {
+  DEFAULT_DRAWING_COLOR,
+  DEFAULT_DRAWING_LINE_WIDTH,
+  loadDrawings,
+  saveDrawings,
+  type Drawing,
+  type DrawingTool,
+} from "./lib/chartDrawings";
 import {
   barTimeSec,
   cycleClass,
@@ -49,14 +59,17 @@ import {
 } from "./lib/replayTrading";
 import { loadFetchRange, rangeLabel, saveFetchRange, type FetchRange } from "./lib/fetchRange";
 import { loadChartLayers, saveChartLayers, type ChartLayers } from "./lib/chartLayers";
+import { DEFAULT_INSTRUMENT, initialInstrument, normalizeSymbolInput, saveStoredInstrument } from "./lib/instruments";
 import type {
   Annotation,
   Bar,
   DirectionFilter,
+  InstrumentInfo,
   PublicConfig,
   SessionFilter,
   Stats,
-  StatusFilter,  Summary,
+  StatusFilter,
+  Summary,
   Workbench,
 } from "./types";
 
@@ -67,11 +80,11 @@ type Toast = { type: "success" | "error" | "info"; message: string } | null;
 const DEFAULT_STATUS: StatusFilter = "active";
 const DEFAULT_DIRECTION: DirectionFilter = "all";
 const DEFAULT_SETUP = "all";
-const SESSION_FILTERS: SessionFilter[] = ["all", "asian", "european", "us"];
+const KNOWN_SESSION_FILTERS = ["asian", "european", "us", "day", "night"];
 
 function initialSessionFilter(): SessionFilter {
   const value = new URLSearchParams(window.location.search).get("session");
-  return SESSION_FILTERS.includes(value as SessionFilter) ? (value as SessionFilter) : "all";
+  return value && KNOWN_SESSION_FILTERS.includes(value) ? value : "all";
 }
 
 function initialReplayActive(): boolean {
@@ -104,36 +117,57 @@ function EmptyState({
   fetchLabel,
   onFetch,
   onDemo,
+  symbol,
+  instrumentName,
+  isFutures,
+  providerLabel,
 }: {
   fetching: boolean;
   fetchLabel: string;
   onFetch: () => void;
   onDemo: () => void;
+  symbol: string;
+  instrumentName: string;
+  isFutures: boolean;
+  providerLabel: string;
 }) {
   return (
     <div className="empty-state">
       <div className="empty-copy">
-        <div className="eyebrow">XAUUSD · 5 MIN · AL BROOKS</div>
+        <div className="eyebrow">{symbol} · 5 MIN · AL BROOKS</div>
         <h2>
-          把所选时间段的黄金 5 分钟图，
+          把所选时间段的{isFutures ? `${symbol} ${instrumentName}` : "黄金"} 5 分钟图，
           <br />
           变成可审核的价格行为标注。
         </h2>
         <p>
-          手动抓取 XAUUSD 5 分钟 K 线并做规则分析。默认抓取最近 3 个<strong>北京时间自然日</strong>，也可以在右上角「时间范围」选择最近 1–30 天，或指定任意北京时间的起止区间（最长 31 天）。规则引擎按
-          <code>pa_analyzer.py</code> 的逻辑识别 H/L 计数、楔形、摆动点与市场周期，并补全触发、止损与目标；你可以逐条确认、驳回、修改，或手动新增标注。
+          {isFutures ? (
+            <>
+              手动抓取 <strong>{symbol}</strong>（{instrumentName}）5 分钟 K 线并做规则分析，数据来自
+              <strong>{providerLabel}</strong>：单次返回最近约 1023 根 5 分钟 K 线，并持续累积到本地缓存。默认展示最近 3 个
+              <strong>北京时间自然日</strong>，也可以在右上角「时间范围」选择最近 1–30 天或指定任意北京时间的起止区间（超出可用历史时会提示覆盖范围）。规则引擎按
+              <code>pa_analyzer.py</code> 的逻辑识别 H/L 计数、楔形、摆动点与市场周期，并补全触发、止损与目标；你可以逐条确认、驳回、修改，或手动新增标注。
+            </>
+          ) : (
+            <>
+              手动抓取 XAUUSD 5 分钟 K 线并做规则分析。默认抓取最近 3 个<strong>北京时间自然日</strong>，也可以在右上角「时间范围」选择最近 1–30 天，或指定任意北京时间的起止区间（最长 31 天）。规则引擎按
+              <code>pa_analyzer.py</code> 的逻辑识别 H/L 计数、楔形、摆动点与市场周期，并补全触发、止损与目标；你可以逐条确认、驳回、修改，或手动新增标注。
+            </>
+          )}
         </p>
         <div className="empty-actions">
           <button className="btn btn-primary btn-lg" onClick={onFetch} disabled={fetching}>
             <RefreshIcon size={16} className={fetching ? "spin" : ""} />
             {fetching ? "正在抓取…" : fetchLabel}
           </button>
-          <button className="btn btn-ghost btn-lg" onClick={onDemo} disabled={fetching}>
-            <DatabaseIcon size={16} /> 加载演示数据
-          </button>
+          {!isFutures && (
+            <button className="btn btn-ghost btn-lg" onClick={onDemo} disabled={fetching}>
+              <DatabaseIcon size={16} /> 加载演示数据
+            </button>
+          )}
         </div>
         <div className="empty-steps">
-          <span><i>01</i> 抓取 TradingVue X:GOLD</span>
+          <span><i>01</i> 抓取 {isFutures ? `${providerLabel} ${symbol}` : "TradingVue X:GOLD"}</span>
           <span><i>02</i> 规则识别 H/L 与楔形</span>
           <span><i>03</i> 人工确认 · 手动新增标注</span>
         </div>
@@ -142,8 +176,8 @@ function EmptyState({
         <div className="empty-art-card">
           <div className="art-head">
             <span className="art-dot" />
-            <span>XAUUSD 5M</span>
-            <span className="art-live">DEMO</span>
+            <span>{symbol} 5M</span>
+            <span className="art-live">{isFutures ? "FUTURES" : "DEMO"}</span>
           </div>
           <svg viewBox="0 0 340 220" className="art-svg">
             <defs>
@@ -212,9 +246,13 @@ function PriceHeader({
   return (
     <div className="price-head">
       <div className="price-title-row">
-        <h2 className="symbol-title">XAUUSD</h2>
+        <h2 className="symbol-title">{summary.symbol}</h2>
         <span className="tf-badge">5M</span>
-        <span className="symbol-sub">现货黄金 / 美元</span>
+        <span className="symbol-sub">
+          {summary.symbol_name ?? (summary.market === "cn_futures" ? "中国期货" : "现货黄金 / 美元")}
+          {summary.market === "cn_futures" && summary.exchange ? ` · ${summary.exchange}` : ""}
+        </span>
+        {summary.market === "cn_futures" && <span className="futures-badge">{summary.provider_label ?? "新浪期货"}</span>}
       </div>
       <div className="price-row">
         <span className={`last-price ${up ? "up" : "down"}`}>{fmtPrice(lastClose)}</span>
@@ -260,6 +298,12 @@ function App() {
   const [tradeCommands, setTradeCommands] = useState<TradeCommand[]>(loadTradeCommands);
   const [tradeExpanded, setTradeExpanded] = useState<boolean>(initialDockExpanded);
   const [fetchRange, setFetchRange] = useState<FetchRange>(loadFetchRange);
+  const [activeSymbol, setActiveSymbolState] = useState<string>(() => initialInstrument());
+  const [instruments, setInstruments] = useState<InstrumentInfo[]>([]);
+  const [drawings, setDrawings] = useState<Drawing[]>(() => loadDrawings(initialInstrument()));
+  const [activeTool, setActiveTool] = useState<DrawingTool>("cursor");
+  const [drawingColor, setDrawingColor] = useState<string>(DEFAULT_DRAWING_COLOR);
+  const [drawingLineWidth, setDrawingLineWidth] = useState<number>(DEFAULT_DRAWING_LINE_WIDTH);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const [demoLoading, setDemoLoading] = useState(false);
@@ -305,7 +349,24 @@ function App() {
     let alive = true;
     (async () => {
       try {
-        const data = await api.workbench();
+        setActiveSymbol(activeSymbol);
+        let data: Workbench;
+        try {
+          data = await api.workbench();
+        } catch (e) {
+          // A stale/invalid ?symbol= or stored instrument falls back to gold.
+          if (e instanceof ApiError && e.code === "UNKNOWN_INSTRUMENT" && activeSymbol !== DEFAULT_INSTRUMENT) {
+            setActiveSymbol(DEFAULT_INSTRUMENT);
+            saveStoredInstrument(DEFAULT_INSTRUMENT);
+            if (alive) {
+              setActiveSymbolState(DEFAULT_INSTRUMENT);
+              setDrawings(loadDrawings(DEFAULT_INSTRUMENT));
+            }
+            data = await api.workbench();
+          } else {
+            throw e;
+          }
+        }
         if (!alive) return;
         setWb(data);
       } catch (e) {
@@ -318,10 +379,34 @@ function App() {
     return () => {
       alive = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .instruments()
+      .then((res) => {
+        if (alive && Array.isArray(res.instruments)) setInstruments(res.instruments);
+      })
+      .catch(() => {
+        // catalog is only needed for the picker; the workbench still works
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const sourceName = (src?: string) =>
-    src === "tradingvue" ? "TradingVue" : src === "eastmoney" ? "东方财富" : src === "cnbc" ? "CNBC" : "行情源";
+    src === "tradingvue"
+      ? "TradingVue"
+      : src === "eastmoney"
+        ? "东方财富"
+        : src === "cnbc"
+          ? "CNBC"
+          : src === "sina_futures"
+            ? "新浪期货"
+            : "行情源";
 
   const afterDataLoaded = useCallback(
     (
@@ -456,6 +541,80 @@ function App() {
     [handleFetchWithRange]
   );
 
+  /** Persist manual drawings per instrument (localStorage, separate list per symbol). */
+  const updateDrawings = useCallback(
+    (next: Drawing[]) => {
+      setDrawings(next);
+      saveDrawings(activeSymbol, next);
+    },
+    [activeSymbol]
+  );
+
+  const finishDrawingTool = useCallback(() => setActiveTool("cursor"), []);
+
+  const clearDrawings = useCallback(() => {
+    if (!drawings.length) return;
+    const ok = window.confirm(`清空 ${activeSymbol} 的全部手动画线（共 ${drawings.length} 条）？此操作不影响其他品种。`);
+    if (!ok) return;
+    updateDrawings([]);
+    showToast({ type: "info", message: `已清空 ${activeSymbol} 的手动画线` });
+  }, [activeSymbol, drawings.length, showToast, updateDrawings]);
+
+  /** Switch the active instrument (spot gold or a Chinese futures contract). */
+  const selectInstrument = useCallback(
+    async (rawSymbol: string) => {
+      const symbol = normalizeSymbolInput(rawSymbol);
+      if (!symbol || symbol === activeSymbol || fetching || busyAction !== null) return;
+      const prev = activeSymbol;
+      setBusyAction("instrument");
+      setLoading(true);
+      setBanner(null);
+      setLoadError(null);
+      setActiveSymbol(symbol);
+      try {
+        const data = await api.workbench();
+        setActiveSymbolState(symbol);
+        saveStoredInstrument(symbol);
+        setDrawings(loadDrawings(symbol));
+        setActiveTool("cursor");
+        setWb(data);
+        const url = new URL(window.location.href);
+        if (symbol === DEFAULT_INSTRUMENT) url.searchParams.delete("symbol");
+        else url.searchParams.set("symbol", symbol);
+        url.searchParams.delete("session");
+        url.searchParams.delete("replay");
+        url.searchParams.delete("bar");
+        window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+        setSelectedId(null);
+        setClickedBar(null);
+        setReplayActive(false);
+        setReplayPlaying(false);
+        setReplayIndex(0);
+        setModalOpen(false);
+        setSessionFilter("all");
+        setStatusFilter(DEFAULT_STATUS);
+        setDirectionFilter(DEFAULT_DIRECTION);
+        setSetupFilter(DEFAULT_SETUP);
+        setTab("queue");
+        setViewRequest({ mode: "recent", token: Date.now() });
+        const label = data.summary.symbol_name ? `${symbol} ${data.summary.symbol_name}` : symbol;
+        showToast({
+          type: "info",
+          message: data.has_data
+            ? `已切换到 ${label}`
+            : `已切换到 ${label} · 本地暂无 5 分钟 K 线，点击「抓取数据」拉取`,
+        });
+      } catch (e) {
+        setActiveSymbol(prev);
+        showToast({ type: "error", message: errMsg(e) });
+      } finally {
+        setLoading(false);
+        setBusyAction(null);
+      }
+    },
+    [activeSymbol, fetching, busyAction, showToast]
+  );
+
   const handleDemo = useCallback(async () => {
     if (fetching || demoLoading) return;
     setDemoLoading(true);
@@ -476,15 +635,34 @@ function App() {
   const annotations = wb?.annotations ?? [];
   const bars = wb?.bars ?? [];
 
+  const isFutures =
+    (wb?.summary.market ?? (activeSymbol === DEFAULT_INSTRUMENT ? "xauusd" : "cn_futures")) === "cn_futures";
+  const activeInfo = useMemo(
+    () => instruments.find((i) => i.symbol === activeSymbol) ?? null,
+    [instruments, activeSymbol]
+  );
+  const activeName =
+    wb?.summary.symbol === activeSymbol
+      ? wb.summary.symbol_name ?? activeInfo?.name ?? (isFutures ? "中国期货" : "现货黄金 / 美元")
+      : activeInfo?.name ?? (isFutures ? "中国期货" : "现货黄金 / 美元");
+  const activeProviderLabel =
+    activeInfo?.provider_label ?? wb?.config?.instrument?.provider_label ?? (isFutures ? "新浪期货" : "TradingVue");
+
+  const sessionKeys = useMemo(() => {
+    const keys = wb?.config?.gold_sessions?.keys;
+    if (Array.isArray(keys) && keys.length > 0) return keys;
+    return isFutures ? ["day", "night"] : ["asian", "european", "us"];
+  }, [wb?.config?.gold_sessions?.keys, isFutures]);
+
   const sessionCounts = useMemo(() => {
-    const c: Record<SessionFilter, number> = { all: bars.length, asian: 0, european: 0, us: 0 };
+    const c: Record<string, number> = { all: bars.length };
+    for (const k of sessionKeys) c[k] = 0;
     for (const b of bars) {
-      if (b.gold_session === "asian" || b.gold_session === "european" || b.gold_session === "us") {
-        c[b.gold_session] += 1;
-      }
+      const key = b.gold_session;
+      if (key) c[key] = (c[key] ?? 0) + 1;
     }
     return c;
-  }, [bars]);
+  }, [bars, sessionKeys]);
 
   const sessionBars = useMemo(
     () => (sessionFilter === "all" ? bars : bars.filter((b) => b.gold_session === sessionFilter)),
@@ -617,6 +795,17 @@ function App() {
     window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   };
 
+  // Switching instruments (gold <-> futures) changes the available sessions.
+  useEffect(() => {
+    if (sessionFilter === "all" || sessionKeys.includes(sessionFilter)) return;
+    setSessionFilter("all");
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("session")) {
+      url.searchParams.delete("session");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, [sessionFilter, sessionKeys]);
+
   // Keep ?replay=1&bar=N in sync so a replay view (including the paper-trading
   // state, which is replayed deterministically up to the cursor) survives reload.
   useEffect(() => {
@@ -652,6 +841,7 @@ function App() {
     setReplayActive(true);
     setClickedBar(null);
     setSelectedId(null);
+    setActiveTool("cursor");
   }, []);
 
   /** TradingView-style bar replay: click any candle to keep all earlier bars
@@ -665,6 +855,7 @@ function App() {
       setReplayActive(true);
       setClickedBar(bar);
       setSelectedId(null);
+      setActiveTool("cursor");
     },
     [sessionBars]
   );
@@ -1033,6 +1224,10 @@ function App() {
     <span className="source-chip fallback" title="TradingVue 与东方财富均不可达时的最后备用源：CNBC 现货黄金 XAU= 5 分钟 K 线">
       <i /> CNBC 备用源 · XAU=
     </span>
+  ) : summary?.source === "sina_futures" ? (
+    <span className="source-chip futures" title={`新浪期货 ${summary.symbol} 5 分钟 K 线（InnerFuturesNewService.getFewMinLine）；数据保存在本地并持续累积，刷新时合并最新滚动窗口`}>
+      <i /> 新浪期货 · {summary.symbol}
+    </span>
   ) : null;
 
   return (
@@ -1057,6 +1252,13 @@ function App() {
         </div>
 
         <div className="topbar-center">
+          <InstrumentMenu
+            value={activeSymbol}
+            instruments={instruments}
+            activeInfo={activeInfo}
+            busy={loading || fetching || busyAction !== null}
+            onSelect={selectInstrument}
+          />
           {hasData && summary ? (
             <>
               <div className="date-chip">
@@ -1075,7 +1277,7 @@ function App() {
               <span className="top-bars">{summary.bar_count} 根 5M</span>
             </>
           ) : (
-            <span className="top-empty-hint">等待数据 · {rangeLabel(fetchRange)} · 5 分钟</span>
+            <span className="top-empty-hint">等待数据 · {activeSymbol} · {rangeLabel(fetchRange)} · 5 分钟</span>
           )}
         </div>
 
@@ -1087,7 +1289,9 @@ function App() {
             disabled={fetching}
             title={
               fetchRange.mode === "days"
-                ? `手动刷新：按「${rangeLabel(fetchRange)}」向 TradingVue（X:GOLD，失败时回退东方财富/CNBC）抓取并重新分析；5 天以内优先使用本地增量缓存，未收盘或处于退避期时不发请求（不自动轮询、不做实时推送）`
+                ? isFutures
+                  ? `手动刷新：按「${rangeLabel(fetchRange)}」向新浪期货抓取 ${activeSymbol} 5 分钟 K 线并重新分析；接口不可用时回退本地缓存（不自动轮询、不做实时推送）`
+                  : `手动刷新：按「${rangeLabel(fetchRange)}」向 TradingVue（X:GOLD，失败时回退东方财富/CNBC）抓取并重新分析；5 天以内优先使用本地增量缓存，未收盘或处于退避期时不发请求（不自动轮询、不做实时推送）`
                 : `手动刷新：按所选北京时间区间 ${rangeLabel(fetchRange)} 抓取并重新分析（不自动轮询、不做实时推送）`
             }
           >
@@ -1113,9 +1317,11 @@ function App() {
                     <button className="btn btn-sm btn-ghost" onClick={handleFetch} disabled={fetching}>
                       重试抓取
                     </button>
-                    <button className="btn btn-sm btn-ghost" onClick={handleDemo} disabled={demoLoading}>
-                      加载演示数据
-                    </button>
+                    {!isFutures && (
+                      <button className="btn btn-sm btn-ghost" onClick={handleDemo} disabled={demoLoading}>
+                        加载演示数据
+                      </button>
+                    )}
                   </>
                 )}
                 <button className="icon-btn small" onClick={() => setBanner(null)} aria-label="关闭提示">
@@ -1152,6 +1358,10 @@ function App() {
               }
               onFetch={handleFetch}
               onDemo={handleDemo}
+              symbol={activeSymbol}
+              instrumentName={activeName}
+              isFutures={isFutures}
+              providerLabel={activeProviderLabel}
             />
           ) : (
             <>
@@ -1202,8 +1412,8 @@ function App() {
               <div className="session-bar">
                 <div className="session-picker">
                   <span className="session-picker-label">交易时段</span>
-                  <div className="session-seg" role="group" aria-label="黄金交易时段筛选">
-                    {SESSION_FILTERS.map((key) => {
+                  <div className="session-seg" role="group" aria-label={isFutures ? "期货交易时段筛选" : "黄金交易时段筛选"}>
+                    {["all", ...sessionKeys].map((key) => {
                       const win = key === "all" ? null : wb.config?.gold_sessions?.windows[key];
                       const label = key === "all" ? "全部" : goldSessionCN(key);
                       return (
@@ -1215,13 +1425,13 @@ function App() {
                           aria-pressed={sessionFilter === key}
                           title={
                             win
-                              ? `${label} ${win.text}（北京时间，${wb.config?.gold_sessions?.label ?? ""}）· ${sessionCounts[key]} 根 K 线`
+                              ? `${label} ${win.text}（北京时间，${wb.config?.gold_sessions?.label ?? ""}）· ${sessionCounts[key] ?? 0} 根 K 线`
                               : `显示全部时段 · ${sessionCounts.all} 根 K 线`
                           }
                         >
                           <span className="session-seg-name">{label}</span>
                           {win && <span className="session-seg-win">{win.text}</span>}
-                          <span className="session-seg-count">{sessionCounts[key]}</span>
+                          <span className="session-seg-count">{sessionCounts[key] ?? 0}</span>
                         </button>
                       );
                     })}
@@ -1230,8 +1440,13 @@ function App() {
                 <div className="session-note">
                   <span className="season-badge">{wb.config?.gold_sessions?.label ?? "北京时间"}</span>
                   <span>
-                    亚盘 {wb.config?.gold_sessions?.windows.asian.text ?? "09:00–15:00"} · 美盘{" "}
-                    {wb.config?.gold_sessions?.windows.us.text ?? "22:30–次日 05:00"}（美东 RTH 09:30–16:00）
+                    {isFutures
+                      ? `日盘 ${wb.config?.gold_sessions?.windows.day?.text ?? "09:00–15:15"} · 夜盘 ${
+                          wb.config?.gold_sessions?.windows.night?.text ?? "21:00–次日 03:00"
+                        }（北京时间）`
+                      : `亚盘 ${wb.config?.gold_sessions?.windows.asian?.text ?? "09:00–15:00"} · 美盘 ${
+                          wb.config?.gold_sessions?.windows.us?.text ?? "22:30–次日 05:00"
+                        }（美东 RTH 09:30–16:00）`}
                   </span>
                   {sessionFilter !== "all" && (
                     <span className="session-note-active">
@@ -1284,6 +1499,17 @@ function App() {
                 </div>
               </div>
 
+              <DrawingToolbar
+                activeTool={activeTool}
+                onToolChange={setActiveTool}
+                color={drawingColor}
+                onColorChange={setDrawingColor}
+                lineWidth={drawingLineWidth}
+                onLineWidthChange={setDrawingLineWidth}
+                count={drawings.length}
+                onClear={clearDrawings}
+              />
+
               <ChartPanel
                 bars={replayBars}
                 swingHighs={replaySwingHighs}
@@ -1291,11 +1517,17 @@ function App() {
                 wedges={replayWedges}
                 annotations={visibleAnnotations}
                 selected={selected}
-                trading={trading}
+                trading={isFutures ? null : trading}
                 onUpdateBracket={updateTradeBracket}
                 onCancelOrder={cancelOrder}
                 onModifyOrder={modifyOrder}
                 layers={chartLayers}
+                drawings={drawings}
+                activeTool={activeTool}
+                drawingColor={drawingColor}
+                drawingLineWidth={drawingLineWidth}
+                onDrawingsChange={updateDrawings}
+                onToolFinish={finishDrawingTool}
                 compactSession={sessionFilter !== "all"}
                 replayActive={replayActive}
                 viewRequest={viewRequest}
@@ -1321,21 +1553,30 @@ function App() {
                 onSpeed={setReplaySpeed}
               />
 
-              <TradeDock
-                result={trading}
-                currentBar={tradeCurrentBar}
-                replayActive={replayActive}
-                expanded={tradeExpanded}
-                onExpandedChange={setTradeExpanded}
-                onPauseReplay={pauseReplay}
-                onPlaceMarket={placeMarketOrder}
-                onPlacePending={placePendingOrder}
-                onClosePosition={closePosition}
-                onUpdateBracket={updateTradeBracket}
-                onCancelOrder={cancelOrder}
-                onResetAccount={resetAccount}
-                notify={notify}
-              />
+              {isFutures ? (
+                <div className="futures-trade-note">
+                  <InfoIcon size={14} />
+                  <span>
+                    中国期货品种暂未启用模拟交易（模拟账户按现货黄金 USD 口径设计）；仍可正常使用逐根回放、手动画线与规则标注复盘。
+                  </span>
+                </div>
+              ) : (
+                <TradeDock
+                  result={trading}
+                  currentBar={tradeCurrentBar}
+                  replayActive={replayActive}
+                  expanded={tradeExpanded}
+                  onExpandedChange={setTradeExpanded}
+                  onPauseReplay={pauseReplay}
+                  onPlaceMarket={placeMarketOrder}
+                  onPlacePending={placePendingOrder}
+                  onClosePosition={closePosition}
+                  onUpdateBracket={updateTradeBracket}
+                  onCancelOrder={cancelOrder}
+                  onResetAccount={resetAccount}
+                  notify={notify}
+                />
+              )}
 
               <div className="chart-footer">
                 <div className="chart-footer-left">
@@ -1348,12 +1589,15 @@ function App() {
                   )}
                   {chartLayers.ema && <span className="legend-item"><i className="legend-line gold" /> EMA20</span>}
                   {chartLayers.wedges && <span className="legend-item"><i className="legend-line dashed" /> 楔形连接</span>}
+                  {chartLayers.drawings && drawings.length > 0 && (
+                    <span className="legend-item"><i className="legend-line" style={{ background: "#2962FF" }} /> 手动画线</span>
+                  )}
                   {chartLayers.sessions && <span className="legend-item"><i className="legend-line sep" /> 交易日分隔</span>}
                   {chartLayers.levels && <span className="legend-item"><i className="legend-band" /> 选中标注盈亏区间</span>}
-                  {chartLayers.tradeMarks && trading.fills.length > 0 && (
+                  {!isFutures && chartLayers.tradeMarks && trading.fills.length > 0 && (
                     <span className="legend-item"><i className="legend-dot trade" /> 模拟成交</span>
                   )}
-                  {chartLayers.tradeLines && trading.position && (
+                  {!isFutures && chartLayers.tradeLines && trading.position && (
                     <span className="legend-item"><i className="legend-line trade" /> 持仓 / 挂单价位</span>
                   )}
                 </div>
@@ -1427,9 +1671,15 @@ function App() {
                 ? "合成演示数据"
                 : summary.source === "tradingvue"
                   ? "TradingVue X:GOLD"
-                  : summary.source === "cnbc"
-                    ? "CNBC 备用源 XAU="
-                    : "东方财富 122.XAU"}{" "}
+                  : summary.source === "sina_futures"
+                    ? `新浪期货 ${summary.symbol}`
+                    : summary.source === "cnbc"
+                      ? "CNBC 备用源 XAU="
+                      : summary.source === "eastmoney"
+                        ? "东方财富 122.XAU"
+                        : isFutures
+                          ? `新浪期货 ${activeSymbol}`
+                          : "TradingVue X:GOLD"}{" "}
               · 数据指纹 {summary.data_hash_short || "—"} ·{" "}
               {summary.fetched_at ? `抓取于 ${fmtShort(summary.fetched_at)}` : "—"}
               {summary.intraday_gap_count > 0 ? ` · 盘内缺口 ${summary.intraday_gap_count}` : ""}
@@ -1438,7 +1688,7 @@ function App() {
             "pa_analyzer_v2.0 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.10.0</span>
+        <span className="footer-right">Gold Brooks Workbench v0.11.0</span>
       </footer>
 
       <NewAnnotationModal

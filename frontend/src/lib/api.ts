@@ -1,4 +1,4 @@
-import type { Annotation, Workbench } from "../types";
+import type { Annotation, InstrumentsResponse, Workbench } from "../types";
 
 export class ApiError extends Error {
   code: string;
@@ -46,19 +46,36 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.text()) as unknown as T;
 }
 
+let activeSymbol = "XAUUSD";
+
+/** Which instrument every subsequent API call should target (XAUUSD / AU0 / ...). */
+export function setActiveSymbol(symbol: string): void {
+  activeSymbol = symbol;
+}
+
+export function getActiveSymbol(): string {
+  return activeSymbol;
+}
+
+function withSymbol(path: string): string {
+  const sep = path.includes("?") ? "&" : "?";
+  return `${path}${sep}symbol=${encodeURIComponent(activeSymbol)}`;
+}
+
 export const api = {
-  workbench: () => request<Workbench>("/api/workbench"),
+  instruments: () => request<InstrumentsResponse>("/api/instruments"),
+  workbench: () => request<Workbench>(withSymbol("/api/workbench")),
   fetchData: (days = 3, forceRefresh = false) =>
     request<Workbench>("/api/data/fetch", {
       method: "POST",
-      body: JSON.stringify({ days, force_refresh: forceRefresh }),
+      body: JSON.stringify({ symbol: activeSymbol, days, force_refresh: forceRefresh }),
     }),
   fetchRange: (start: string, end: string, forceRefresh = false) =>
     request<Workbench>("/api/data/fetch", {
       method: "POST",
-      body: JSON.stringify({ start, end, force_refresh: forceRefresh }),
+      body: JSON.stringify({ symbol: activeSymbol, start, end, force_refresh: forceRefresh }),
     }),
-  loadDemo: () => request<Workbench>("/api/data/demo", { method: "POST" }),
+  loadDemo: () => request<Workbench>(withSymbol("/api/data/demo"), { method: "POST" }),
   patchAnnotation: (id: number, payload: Record<string, unknown>) =>
     request<Annotation>(`/api/annotations/${id}`, {
       method: "PATCH",
@@ -67,10 +84,10 @@ export const api = {
   createAnnotation: (payload: Record<string, unknown>) =>
     request<Annotation>("/api/annotations", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, symbol: activeSymbol }),
     }),
 };
 
 export function exportUrl(format: "json" | "csv"): string {
-  return `/api/export?format=${format}`;
+  return withSymbol(`/api/export?format=${format}`);
 }

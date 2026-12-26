@@ -2,18 +2,18 @@
 
 | 字段 | 内容 |
 | --- | --- |
-| 文档版本 | v0.10.0 |
+| 文档版本 | v0.11.0 |
 | 日期 | 2026-12-26 |
 | 项目代号 | Gold Brooks Workbench |
 | 产品形态 | 本地 Web 应用（单人使用） |
-| 标的与周期 | XAUUSD 现货黄金，5 分钟 K 线 |
-| 数据源 | TradingVue（`X:GOLD`，黄金现货/美元，5 分钟 K 线）为主；不可达时回退东方财富（`122.XAU`，含分时 `trends2` 聚合成 5 分钟），最后回退 CNBC 现货黄金（`XAU=`） |
+| 标的与周期 | XAUUSD 现货黄金 + 中国期货（38 个主连与自定义合约），5 分钟 K 线 |
+| 数据源 | 黄金：TradingVue（`X:GOLD`，5 分钟 K 线）为主；不可达时回退东方财富（`122.XAU`，含分时 `trends2` 聚合成 5 分钟），最后回退 CNBC 现货黄金（`XAU=`）。中国期货：新浪期货 `InnerFuturesNewService.getFewMinLine`（`symbol=<代码>&type=5`） |
 | 分析核心 | 直接运行更新版 `pa_analyzer.py v2.0` 的 `AlBrooksPAAnalyzer`（因果无未来函数），经适配层接入工作台 |
-| 辅助能力 | 人工确认 / 驳回 / 修改 / 手动新增（**不接入大模型**） |
+| 辅助能力 | 人工确认 / 驳回 / 修改 / 手动新增（**不接入大模型**）；TradingView 风格手动画线工具（按品种保存） |
 | 数据更新方式 | **手动刷新**；不自动轮询、不做实时推送 |
 | 交易日口径 | **北京时间自然日**（`Asia/Shanghai` 00:00–24:00） |
 | 版本管理 | Git 管理代码、文档与测试；行情、SQLite 不入库 |
-| 状态 | 实现基线（v0.10.0） |
+| 状态 | 实现基线（v0.11.0） |
 
 > 风险提示：本项目是图表学习与复盘工具，输出仅为规则分析结果与人工审核记录，不构成投资建议，不保证任何交易结果。
 
@@ -21,11 +21,11 @@
 
 ## 1. 一页摘要
 
-做一个运行在本机的 Web 工作台：由用户点击“抓取数据 / 刷新数据”手动抓取 XAUUSD 的 5 分钟 K 线（默认最近 3 个北京时间自然日，也可选择最近 1–30 天或任意北京时间起止区间，最长 31 天），使用 `pa_analyzer.py` 的 Al Brooks 分析逻辑识别 H1/H2、L1/L2、楔形底/顶、摆动高低点与市场周期，并在蜡烛图上标出信号 K 线、入场触发价、止损价和目标价。图表上各类标记可按类别显示或隐藏。
+做一个运行在本机的 Web 工作台：由用户点击“抓取数据 / 刷新数据”手动抓取 XAUUSD 或中国期货的 5 分钟 K 线（默认最近 3 个北京时间自然日，也可选择最近 1–30 天或任意北京时间起止区间，最长 31 天），使用 `pa_analyzer.py` 的 Al Brooks 分析逻辑识别 H1/H2、L1/L2、楔形底/顶、摆动高低点与市场周期，并在蜡烛图上标出信号 K 线、入场触发价、止损价和目标价。图表上各类标记可按类别显示或隐藏；用户还可以像 TradingView 一样手动画线（趋势线、射线、水平线、垂直线、平行通道、矩形、斐波那契回撤、文字标注）并拖动修改、按品种保存。
 
 标注来源为**确定性规则分析 + 人工审核**：图上的 H/L、楔形、EMA20、市场周期必须能由 `pa_analyzer.py` 的同一套逻辑复现。用户可以在图上确认、驳回、修改或手动新增标注，所有人工操作写入审计日志。**不使用大模型**，也不需要任何外部 API Key。
 
-**MVP 不做什么：** 不接实盘下单、不做实时行情推送或自动轮询、不接入大模型、不做多品种/多周期、不做移动端、不做多用户与云端部署、不承诺盈利。
+**MVP 不做什么：** 不接实盘下单、不做实时行情推送或自动轮询、不接入大模型、不做多周期/其他市场扩展、不做移动端、不做多用户与云端部署、不承诺盈利（v0.11.0 起支持现货黄金 + 中国期货 5 分钟多品种，中国期货暂不含模拟交易）。
 
 ---
 
@@ -118,6 +118,12 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
   - 请求头带浏览器 UA、`Referer: https://www.tradingvue.com/` 与 `Origin`；通过 `httpx` 访问。
   - **本地保存与增量同步**：统一本地库 `data/cache/tradingvue_X_GOLD_5m_local.json`；首次（或 `force_refresh=true`）全量拉取最近 `FULL_BARS=1500` 根并保存，同时把原始响应保存到 `data/cache/tradingvue_X_GOLD_5m_last_response.json`。后续刷新以本地最新 K 线时间为起点计算缺口 `missing`，请求 `begin=-max(6, min(missing+3, 288))` 根并做 `bars_added` / `bars_updated` 合并；最新 K 线未收盘（`cache_reason=up_to_date`）、无新数据（5 / 15 / 30 分钟退避）或失败退避期（60 / 180 / 300 / 600 / 900 秒）内不发请求；增量失败直接返回本地库（`sync_mode=local_only`、`cache_reason=network_error`），只有本地库为空且网络失败时才抛出错误交给下一数据源。`meta.fetch_mode=tradingvue_5m` / `local_cache`，`meta.sync_mode=full` / `incremental` / `local_only`。
   - **自定义时间范围（v0.10.0）**：支持同时指定 `begin` / `end`（交易所时区 `Europe/Athens` 墙钟 `YYYYMMDDHHMMSS`）回溯历史区间；实测 `begin=-N` 与 `end` 不能组合使用，故区间请求统一换算为起止墙钟。区间模式会额外向前多取 **1 天预热前缀**（请求窗口前后再各加 15 分钟）供 EMA20 等指标预热，合并进本地库（若本地库不存在则新建 `origin_mode="range_only"` 的库，跳过增量分支），但只把所选 UTC 起止区间内的 K 线交给展示与分析；`meta.sync_mode="range"`、`meta.range_bars` / `meta.warmup_bars`。区间请求失败时若本地库能切出非空区间则回退为 `sync_mode="range_cache"`；区间无数据抛 `DATA_EMPTY_RANGE`，其余失败抛 `DATA_RANGE_FETCH_FAILED`。
+- **中国期货 5 分钟接口（新浪期货，v0.11.0）**：`GET https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_=/InnerFuturesNewService.getFewMinLine?symbol=<SINA_CODE>&type=5`（`Referer: https://finance.sina.com.cn/`）。
+  - 返回 JSONP（`var _t=([...]);`），每行包含 `d`（北京时间墙钟 `YYYY-MM-DD HH:MM:SS`）、`o/h/l/c/v/p`（开高低收、成交量、持仓）；单次最多返回约 1023 根 5 分钟 K 线。主连代码（`AU0`、`RB0`、`SC0`、`IF0`、`IM0` 等）与具体月份合约（`RB2605`、`rb2605` 归一化为大写）均可用；`config.SINA_FUTURES_*`/品种目录中的 `sina_symbol` 映射到新浪代码。
+  - 统一归一化为 UTC 入库并保存到本地累积库 `data/cache/sina_futures_{SYMBOL}_5m_local.json`（`merge_rows` 合并，记录 `bars_added` / `bars_updated`）。接口对夜盘品种（如 `AU0/AG0/SC0/CU0/SS0/AO0/BC0`）末尾会附带“下一交易日 00:00”的未来占位 bar，`d > now + 5 分钟` 的行会被过滤并计入 `meta.future_skipped`；OHLC 非法或重复时间戳行会被丢弃/去重。
+  - 刷新失败时回退本地累积库（`from_cache=true`、`cache_reason=network_error`、`sync_mode=local_only`）；无本地缓存且失败抛 `DATA_FETCH_FAILED`（API 502）。
+  - **区间模式**：以所选 UTC 起止区间向前多取 **1 天预热前缀**，从本地与接口返回行中切片；区间内无数据抛 `DATA_RANGE_UNAVAILABLE`，消息中给出当前可用范围（`available_first` ~ `available_last`）。`meta.sync_mode="range"` / `"range_cache"`，`meta.range_bars` / `warmup_bars` / `available_first` / `available_last`。
+  - 选型说明：东方财富期货接口（`push2his.eastmoney.com` 的 `113.*` secid）与腾讯期货接口在当前网络不可达/被重置，故中国期货采用实测可用的新浪期货 5 分钟接口。
 - **东方财富 5 分钟 K 线接口（回退路径）**：`GET https://push2his.eastmoney.com/api/qt/stock/kline/get`
   - 参数：`secid=122.XAU`、`ut=fa5fd1943c7b386f172d6893dbfba10b`、`klt=5`、`fqt=0`、`lmt=2000`、`end=20500101`、`fields1=f1,f2,f3,f4,f5,f6`、`fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61`。
   - 返回顺序：`时间, 开盘, 收盘, 最高, 最低, 成交量, 成交额, 振幅, 涨跌幅, 涨跌额, 换手率`。**开盘后是收盘，不是最高。**
@@ -131,7 +137,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
   - **失败退避与本地优先**：增量请求失败时不再连带请求 `trends2`、也不切换到 CNBC，直接返回本地库（`from_cache=true`、`cache_reason=network_error`、`sync_mode=local_only`），按 180 / 600 / 900 / 1200 / 1800 秒递增退避；工作日内且本地最新 K 线落后超过 30 分钟时，才额外尝试一次 `trends2` 分时补齐（`sync_mode=incremental_resampled`，`meta.fetch_mode=trends2_resampled_5m`）。`force_refresh` 全量失败且本地库存在时同样回退本地库。
   - 原始响应缓存仍保留：`data/cache/eastmoney_122_XAU_5m.json`（全量 5 分钟响应）、`eastmoney_122_XAU_trends_5d.json`（分时原始响应）、`eastmoney_122_XAU_5m_resampled.json`（分时聚合结果）；入库后的 K 线、标注与抓取记录保存在 `data/workbench.sqlite`。
 - **备用源 CNBC**：`GET https://ts-api.cnbc.com/harmony/app/charts/5D.json?symbol=XAU=`，取 `barData.priceBars`（5 个交易日左右的 5 分钟 OHLC，`volume` 为 0）；用 `tradeTimeinMills` 换算北京时间并下取整到 5 分钟桶起点；剔除北京时间周六/周日记录后，仍按北京时间自然日取最近 3 日。原始响应缓存到 `data/cache/cnbc_XAU_5d.json`。
-- 多源调度顺序：**TradingVue `X:GOLD` → 东方财富 `122.XAU` → CNBC `XAU=`**。实际来源写入 `fetch_runs.source`（`tradingvue` / `eastmoney` / `cnbc`），前序源失败原因保留在 `meta.errors` / `meta.primary_errors` 与界面提示中。各数据源维护自己的本地库（`tradingvue_X_GOLD_5m_local.json`、`eastmoney_122_XAU_5m_local.json`），刷新失败时优先返回各自本地库，只有本地库为空且网络失败才进入下一数据源；入库时整表替换为当前来源数据，避免不同来源价格混用。以 `meta.fetch_mode` 区分 `tradingvue_5m` / `kline_5m` / `trends2_resampled_5m` / `local_cache`，`meta.sync_mode` 区分 `full` / `incremental` / `incremental_resampled` / `local_only`，`meta.cache_reason` 区分 `up_to_date` / `network_error`。
+- 多源调度顺序：黄金为 **TradingVue `X:GOLD` → 东方财富 `122.XAU` → CNBC `XAU=`**；中国期货为 **新浪期货**（本地累积优先，失败回退本地库）。实际来源写入 `fetch_runs.source`（`tradingvue` / `eastmoney` / `cnbc` / `sina_futures`），前序源失败原因保留在 `meta.errors` / `meta.primary_errors` 与界面提示中。各数据源维护自己的本地库（`tradingvue_X_GOLD_5m_local.json`、`eastmoney_122_XAU_5m_local.json`），刷新失败时优先返回各自本地库，只有本地库为空且网络失败才进入下一数据源；入库时整表替换为当前来源数据，避免不同来源价格混用。以 `meta.fetch_mode` 区分 `tradingvue_5m` / `kline_5m` / `trends2_resampled_5m` / `local_cache`，`meta.sync_mode` 区分 `full` / `incremental` / `incremental_resampled` / `local_only`，`meta.cache_reason` 区分 `up_to_date` / `network_error`。
 - 仅当主源与备用源均不可用且无缓存时返回用户可读错误。
 - 只有调用 `POST /api/data/fetch`（手动刷新）或 `POST /api/data/demo` 时才更新数据，服务端不设定时任务。
 
@@ -156,6 +162,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 - 分析器在全部可用完整 K 线上运行，使 EMA20、H/L 计数、市场周期有预热；只把信号 K 线落在展示窗口内的标注返回给界面（区间模式按精确 UTC 起止过滤）。
 - 图表只展示展示窗口内的 K 线；摆动点、楔形线、EMA20 同样裁剪到展示区间。
 - 演示数据使用固定随机种子生成 3 个北京时间自然日（2026-12-17、12-18、12-21）的合成 5 分钟 K 线，仅用于体验，界面必须明确标注 `demo`。
+- **中国期货窗口与时段（v0.11.0）**：交易时段按北京时间划分：**日盘 `day` 09:00–15:15**、**夜盘 `night` 21:00–次日 03:00**，其余时间为 `None`。`config.gold_sessions` 返回 `season="cn_futures"`、`keys=["day","night"]` 与各窗口文案；每根 K 线与标注的 `gold_session` 为 `day` / `night` / `null`。界面时段选择为 `全部 / 日盘 / 夜盘`，只显示所选时段 K 线并压缩隐藏时段空白（`?session=day|night` 同样生效）；区间抓取与最近 N 天展示规则与黄金一致。期货品种不支持合成演示数据（返回 `422 DEMO_UNAVAILABLE`）。
 
 ---
 
@@ -234,11 +241,18 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 ### 6.4 图面标注
 
 - **K 线**：涨红跌绿；5 分钟周期；底部北京时间；每个交易日（北京时间自然日）边界画竖线并标注 `session_date`。
-- **图层开关（v0.10.0）**：图表筛选栏右侧「显示」弹层按分组管理 8 类标记，可逐项显示/隐藏，支持「全部显示 / 恢复默认」，底部图例随图层同步显隐，状态保存在 `localStorage`（`gold-pa-chart-layers-v1`）：
+- **图层开关（v0.10.0，v0.11.0 扩充为 9 类）**：图表筛选栏右侧「显示」弹层按分组管理 9 类标记，可逐项显示/隐藏，支持「全部显示 / 恢复默认」，底部图例随图层同步显隐，状态保存在 `localStorage`（`gold-pa-chart-layers-v1`）：
   - 指标：`EMA20`（默认显示，金色细线）；
   - 分析标注：`规则标注标记`（默认显示；信号 K 线箭头、结构/方向文字，以及选中标注的入场/触发标记）、`选中标注价位线`（默认显示；触发/入场/止损/T1/T2 水平线与盈亏色带）、`摆动点`（默认隐藏；高点上/低点下小圆点）、`楔形连线`（默认显示；连接三个摆动点的金色虚线）；
   - 时段：`交易日分隔线`（默认显示；竖线 + 日期标签）；
+  - 手动画线：`手动画线`（默认显示；用户绘制的趋势线/射线/水平线/垂直线/平行通道/矩形/斐波那契/文字标注，关闭后画布清空且不可选中/编辑）；
   - 模拟交易：`模拟成交标记`（默认显示；买卖箭头、平仓原因与盈亏）、`持仓/挂单线与标签`（默认显示；持仓均价/止损/止盈、挂单价格线、风险收益色带及可拖动标签）。
+- **手动画线（v0.11.0，参照 TradingView）**：
+  - 工具条位于图表上方：光标（选择/拖动）、趋势线、射线、水平线、垂直线、平行通道、矩形、斐波那契回撤、文字标注；右侧为 6 色调色板（`#2962FF / #1D1B18 / #C94B3C / #1F8A70 / #B2863B / #7B61FF`）、3 档线宽（1/2/3）、当前品种画线数量与「清空」。
+  - 交互：激活工具后在图表绘图区点击放置锚点，移动鼠标实时预览；趋势线/射线/矩形/斐波那契 2 点，水平线/垂直线 1 点，平行通道 3 点（前两点定主线、第 3 点按相对主线的垂直价差确定平行线及填充区间），文字标注单击后弹出输入框（Enter 确认 / Esc 取消）。完成后自动回到光标模式并选中新画线，`Esc` 可取消当前工具或取消选中。
+  - 编辑：光标模式下点击画线选中（控制点高亮 + 光晕），拖动整条画线平移（时间与价格同步位移），拖动控制点修改端点/角点/通道宽度，`Delete` / `Backspace` 删除选中项，点击空白取消选中；鼠标悬停可拖动对象时显示手型光标。
+  - 渲染：独立高 DPI canvas 叠加层，按逻辑索引 ↔ 像素（`logicalToCoordinate`）与价 axis（`priceToCoordinate`）实时换算，裁剪在绘图区内（不覆盖价格轴与时间轴）；缩放/平移/窗口缩放/刷新/回放/切换品种均自动重绘；水平线显示价格标签、垂直线显示北京时间标签、斐波那契显示各价位标签、通道与矩形带半透明填充。
+  - 数据模型：`Drawing { id, kind, points: [{ts, price}], color, lineWidth, text?, offset?, createdAt? }`，锚定 K 线时间戳与价格，因此数据刷新/回放后位置不漂移；按品种存入 `localStorage` 键 `gold-pa-drawings-v1:{SYMBOL}`（读取时校验并归一化，非法项丢弃），切换品种时加载对应列表；不写入后端、不参与导出。
 - **规则标注**：
   - 信号 K 线：多头下方 / 空头上方的三角或箭头标记；短标签 `H2 多`、`L1 空`、`楔底 多`、`楔顶 空`。
   - 待审核：琥珀色；已确认：多头红 / 空头绿；已驳回：灰色（默认隐藏）；已过期：浅灰（默认隐藏）。
@@ -257,6 +271,8 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 - 一键抓取默认最近 3 个北京时间自然日，返回交易日、K 线数、缺口、未完成数、来源、缓存状态、数据指纹。
 - **可选抓取时间范围（v0.10.0）**：顶栏「时间范围」提供 `最近 N 天`（1–30 个北京时间自然日；`> 5` 天转为区间抓取）与 `自定义时间`（北京时间起止 `YYYY-MM-DDTHH:mm`，最长 31 天，带今天 / 昨天 / 近 3/7/30 天快捷项），点「应用并抓取」即按所选范围抓取分析；非法范围前端即时提示并禁用按钮，服务端返回 `422 INVALID_RANGE`；区间无数据 `502 DATA_EMPTY_RANGE`、抓取失败 `502 DATA_RANGE_FETCH_FAILED` 时保留原有 K 线；历史区间由 TradingVue `begin`/`end` 回溯并额外多取 1 天预热，但只展示所选区间；选择持久化在 `localStorage`（`gold-pa-fetch-range-v1`）。
 - **手动刷新**：工作台顶部提供“刷新数据”按钮，图表操作区提供“手动刷新”按钮；点击后按当前所选时间范围抓取并重跑规则分析（`最近 N ≤ 5 天`以本地已保存的 5 分钟 K 线库为起点，只向主数据源增量请求缺失的最新 K 线；`N > 5` 或自定义区间按区间向 TradingVue 拉取）；本地已是最新或处于退避期时只提示“本地已是最新/使用本地数据”，不发起网络请求。页面加载、停留期间均不自动刷新，也不做定时轮询；连续/并发点击时后端按顺序串行处理，同一时刻只有一次抓取流程会访问数据源，避免并发请求触发频控。
+- **品种目录与切换（v0.11.0）**：`GET /api/instruments` 返回 39 个品种（现货黄金 + 38 个中国期货主连）+ 自定义合约；顶栏 `InstrumentMenu` 支持搜索代码/名称/交易所，输入未知但合法的期货代码（正则 `^(?:[A-Z]{1,3}0|[A-Z]{1,2}\d{3,4})$`，如 `RB2605`）可直接作为自定义合约；未知品种返回 `422 UNKNOWN_INSTRUMENT`，前端自动回退到 `XAUUSD`；切换品种同步 URL `?symbol=`（默认 `XAUUSD` 时省略）、清空筛选/回放/选中状态并加载该品种手动画线。
+- **中国期货抓取（v0.11.0）**：`POST /api/data/fetch` 接受 `symbol`，期货走新浪期货接口并合并本地累积库；区间抓取多取 1 天预热，覆盖不到时 `DATA_RANGE_UNAVAILABLE` 提示可用范围；期货空态隐藏「加载演示数据」，`/api/data/demo` 期货返回 422。
 - 抓取成功自动入库、自动运行规则分析、自动更新待审核标注。
 - TradingVue 失败自动按顺序回退东方财富、CNBC 并提示实际来源；本地库存在时优先返回本地数据；全部来源均失败才可读报错；提供“加载演示数据”（合成数据，界面明确标注 `demo`）。
 - 数据状态条始终可见：来源、日期范围、K 线数、异常缺口、指纹、抓取时间。
@@ -268,6 +284,8 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 - **图表标记显示开关（v0.10.0）**：筛选栏右侧「显示」弹层按分组列出 8 类标记（EMA20、规则标注标记、选中标注价位线、摆动点、楔形连线、交易日分隔线、模拟成交标记、持仓/挂单线与标签），可逐项勾选、全部显示或恢复默认；隐藏图层时对应 DOM 叠加层（色带、分隔线、交易标签等）与 canvas 标记/线段同步消失，底部图例按图层显隐，状态刷新后保留。
 - **逐根回放 / 任意起点回放**：图表下方控制条支持逐根播放/暂停/单步/首尾跳转/调速/拖动进度，快捷键 `←/→/空格/Esc`，`?replay=1` 可与 `?session=` 组合直达；点击图表任意 K 线可保留此前所有 K 线并从该根开始逐根回放，支持 `?replay=1&bar=<索引>` 指定起点；回放时图表、价格头与审核队列按游标截断不剧透未来，统计仍为全量。
 - **回放模拟交易（TradingView 式）**：底部常驻交易条按当前回放 K 线收盘价市价成交（未在回放时点击 `BUY` / `SELL` 会自动从选中 K 线或第一根开始回放），支持净额账户（单一持仓、加仓均价、平半、反手）、限价 / 止损挂单及成交后自动挂出的止损止盈、图表上拖动止损 / 止盈 / 挂单线改价；初始资金 $100,000、杠杆 1:100、数量单位盎司；所有操作以 K 线时间为锚点写入浏览器 `localStorage`，按回放游标确定性重算，刷新页面或前后拖动进度都会还原到该时点的持仓、挂单、成交与统计；支持导出已平仓交易 CSV。
+- **手动画线（v0.11.0）**：图表上方画线工具条（光标 + 8 种工具 + 颜色/线宽 + 清空）支持趋势线、射线、水平线、垂直线、平行通道、矩形、斐波那契回撤与文字标注；可选中、整体拖动、拖动控制点修改、Delete 删除、Esc 取消；按品种持久化到 `localStorage`，受「手动画线」图层开关控制；在回放、时段筛选与切换品种时仍可正常显示与绘制（锚点不在当前可见 K 线范围内时跳过绘制）。
+- **中国期货界面适配（v0.11.0）**：`PriceHeader` 显示品种代码、名称、交易所与「新浪期货」徽章；来源 chip 为「新浪期货 · 代码」；时段条为 全部/日盘/夜盘；期货不渲染模拟交易底栏与交易图例，改为说明提示条（保留逐根回放、画线与规则标注复盘）；空态文案与页脚来源按品种动态显示。
 - 点击标注或 K 线：右侧显示详情；点击 K 线记录为手动新增时的信号 K 线。
 - 空状态：无数据时显示抓取/演示入口；错误状态可重试。
 
@@ -316,17 +334,18 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/health` | 健康检查、数据状态 |
-| POST | `/api/data/fetch` | 手动刷新：`{days?: 3, force_refresh?: false}` 本地优先增量抓取并自动分析；或 `{start, end, force_refresh?}`（北京时间 `YYYY-MM-DDTHH:mm`，同时提供，最长 31 天）按区间抓取；`ingest` 返回 `cache_reason`、`meta.sync_mode`、`meta.bars_added`、`meta.delta_requested` 等；区间错误码 `INVALID_RANGE` / `DATA_EMPTY_RANGE` / `DATA_RANGE_FETCH_FAILED` / `DATA_RANGE_UNAVAILABLE` |
-| POST | `/api/data/demo` | 加载合成演示数据并分析（`source=demo`） |
-| GET | `/api/workbench` | 汇总：summary、bars、ema、swing、wedges、annotations、stats、config |
-| GET | `/api/bars` | K 线明细（调试/图表备用） |
-| GET | `/api/annotations?status=&direction=&setup_code=` | 标注列表 |
-| POST | `/api/annotations` | 手动新增标注 |
+| GET | `/api/health` | 健康检查、数据状态（含 `default_instrument`、`instruments` 数量） |
+| GET | `/api/instruments?symbol=` | 品种目录：`active`、`default`、`instruments`（代码、名称、市场、市场标签、交易所、provider、时段模式、价格精度、tick、是否自定义）、`active_detail` |
+| POST | `/api/data/fetch` | 手动刷新：`{symbol?, days?: 3, force_refresh?: false}` 本地优先增量抓取并自动分析；或 `{symbol?, start, end, force_refresh?}`（北京时间 `YYYY-MM-DDTHH:mm`，同时提供，最长 31 天）按区间抓取；`ingest` 返回 `cache_reason`、`meta.sync_mode`、`meta.bars_added`、`meta.delta_requested` 等；区间错误码 `INVALID_RANGE` / `DATA_EMPTY_RANGE` / `DATA_RANGE_FETCH_FAILED` / `DATA_RANGE_UNAVAILABLE`；未知品种 `UNKNOWN_INSTRUMENT` |
+| POST | `/api/data/demo` | 加载合成演示数据并分析（`source=demo`，仅黄金；期货 `DEMO_UNAVAILABLE`） |
+| GET | `/api/workbench?symbol=` | 汇总：summary（含 `symbol_name`、`market`、`exchange`、`provider_label` 等）、bars、ema、swing、wedges、annotations、stats、config（含 `gold_sessions` 与 `instrument`） |
+| GET | `/api/bars?symbol=` | K 线明细（调试/图表备用） |
+| GET | `/api/annotations?symbol=&status=&direction=&setup_code=` | 标注列表 |
+| POST | `/api/annotations` | 手动新增标注（body 可带 `symbol`） |
 | PATCH | `/api/annotations/{id}` | 审核或修改标注 |
 | GET | `/api/annotations/{id}/events` | 审计日志 |
-| GET | `/api/stats` | 统计摘要 |
-| GET | `/api/export?format=json|csv` | 导出 |
+| GET | `/api/stats?symbol=` | 统计摘要 |
+| GET | `/api/export?symbol=&format=json|csv` | 导出（文件名含品种代码） |
 
 统一错误：`{"error": {"code": "...", "message": "...", "details": {...}}}`。时间使用 ISO 8601 UTC；价格保留 2 位小数；服务默认监听 `127.0.0.1:8000`。已移除 AI 点评与任务相关接口。
 
@@ -346,8 +365,10 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 │   ├── app/
 │   │   ├── main.py
 │   │   ├── config.py
+│   │   ├── instruments.py       # 品种目录（XAUUSD + 38 期货主连 + 自定义）
 │   │   ├── db.py
 │   │   ├── providers/eastmoney.py
+│   │   ├── providers/cn_futures.py   # 新浪期货 5 分钟 + 本地累积 + 区间切片
 │   │   └── services/
 │   │       ├── sessions.py
 │   │       ├── legacy_analyzer.py
@@ -398,7 +419,9 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | AC-14 | 逐根回放每步仅推进 1 根 5 分钟 K 线，支持播放/暂停/单步/首尾/调速/拖动与 `←/→/空格/Esc` 快捷键；推进时保持当前视图缩放与平移，不重置视野，仅在新一根超出右侧时平移最小距离使其可见；点击图表任意 K 线保留此前所有 K 线并从该根开始逐根回放（未进入回放时展示“从 `<时间>` 回放”按钮，回放中可再次点击切换起点），支持 `?replay=1&bar=<索引>` 指定起始根；回放中图表、价格头、EMA/摆动点/楔形/标注与审核队列均按游标截断不显示未来信息，统计仍为全量；切时段从首根重来、刷新数据退出回放；`?replay=1` 可与 `?session=` 组合直达 |
 | AC-15 | 回放模拟交易完全仿 TradingView：底部交易条常驻并可用（数量 1/10/50/100 盎司、止损/止盈、挂单、SELL/BUY 一键市价），未回放时点市价按钮自动从选中 K 线或第一根进入回放；持仓 / 订单 / 账户 / 统计四个 tab 与止损止盈、挂单弹层完整可用；支持市价开平仓、加仓均价、平半、反手、限价/止损挂单、括号止损止盈、跳空按开盘价成交、同根按 OHLC 路径保守撮合（先止损后止盈），初始资金 $100,000、杠杆 1:100，统计包含净盈亏、胜率、利润因子、盈亏比、平均每笔、最大回撤、多空与时段分项、已实现资金曲线与 CSV 导出；图表可拖动止损/止盈/挂单线改价，挂单标签可取消，成交与平仓有箭头/圆圈标记；所有操作以 K 线时间为锚点保存在浏览器 `localStorage`，前后拖动回放游标、刷新（`bar` 参数）或退出回放后结果确定性一致，不入库、不入 Git |
 | AC-16 | 可选择抓取时间范围：`days` 1–30（>5 天按北京时间自然日区间回溯）与自定义 `start`/`end`（北京时间，最长 31 天）；自定义区间向 TradingVue `begin`/`end` 请求并含 1 天预热前缀，但入库展示、标注与审核队列只包含所选 UTC 区间内的 K 线（如 `09:00–15:00` 得 73 根）；顶部显示「自定义区间 · N 个交易日」，刷新后选择保持；非法范围返回 `422 INVALID_RANGE`，无数据/失败返回 502 且不清空已有 K 线；备用源覆盖不到区间时提示 `DATA_RANGE_UNAVAILABLE` |
-| AC-17 | 图表 8 类标记（EMA20、规则标注标记、选中标注价位线、摆动点、楔形连线、交易日分隔线、模拟成交标记、持仓/挂单线与标签）均可独立显示/隐藏：「显示」弹层逐项勾选生效，隐藏后对应 canvas 标记/线段、DOM 色带/分隔线/交易标签同步消失，底部图例同步变化，支持全部显示与恢复默认，选择刷新后保留（`localStorage`） |
+| AC-17 | 图表 9 类标记（EMA20、规则标注标记、选中标注价位线、摆动点、楔形连线、交易日分隔线、手动画线、模拟成交标记、持仓/挂单线与标签）均可独立显示/隐藏：「显示」弹层逐项勾选生效，隐藏后对应 canvas 标记/线段/画线、DOM 色带/分隔线/交易标签同步消失，底部图例同步变化，支持全部显示与恢复默认，选择刷新后保留（`localStorage`） |
+| AC-18 | 中国期货 5 分钟源：`GET /api/instruments` 返回 39 个内置品种与自定义合约支持；切换品种后 URL `?symbol=`、K 线、标注、统计、导出、手动画线完全隔离；`POST /api/data/fetch` 以 `symbol` 抓取新浪期货并合并本地累积库（`bars_added`/`bars_updated`、过滤未来占位行），失败回退本地库（`local_only`）；期货时段 `gold_session=day|night`、界面「全部/日盘/夜盘」筛选与计数正确；区间抓取支持预热并能提示 `DATA_RANGE_UNAVAILABLE` 可用范围；未知品种 422 `UNKNOWN_INSTRUMENT`，期货演示数据 422 `DEMO_UNAVAILABLE`；`/api/data/fetch`、`workbench`、`bars`、`annotations`、`stats`、`export` 均支持 `symbol` 参数且黄金数据不受影响 |
+| AC-19 | 手动画线（参照 TradingView）：工具条提供光标、趋势线、射线、水平线、垂直线、平行通道、矩形、斐波那契回撤、文字标注与 6 色 / 3 档线宽；各工具按 1/2/3 次点击创建并带实时预览，文字标注输入后 Enter 提交；创建后自动回到光标模式并选中；光标模式可拖动整体平移、拖动控制点修改（含通道宽度），Delete/Backspace 删除，Esc 取消，点击空白取消选中；画线按 K 线时间戳 + 价格锚定，缩放/平移/刷新/回放/切换品种后位置保持；按品种存入 `localStorage`（`gold-pa-drawings-v1:{SYMBOL}`），关闭「手动画线」图层后画布清空且不可编辑，重新开启恢复；工具条清空仅影响当前品种；`chartDrawings.ts` 8 项单测覆盖斐波那契价位、通道偏移、数据校验与存储键 |
 
 ---
 
@@ -418,6 +441,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | M9 | v0.8.0：回放中模拟多空交易（可设止损/止盈/手动平仓）、图表价位与盈亏标记、「模拟交易」统计面板与 CSV 导出 | 已完成（v0.9.0 已由 TradingView 式面板取代） |
 | M10 | v0.9.0：按 TradingView 回放模拟交易重做——底部常驻交易条 + 持仓/订单/账户/统计展开面板、限价/止损挂单、括号止损止盈、图表拖动改价、净额账户与确定性事件溯源、CSV 导出，替换旧弹窗与侧栏面板 | 已完成 |
 | M11 | v0.10.0：可按最近 1–30 天或任意北京时间区间（最长 31 天）抓取/回溯 K 线并通过 TradingVue `begin`/`end` 拉取历史数据；图表 8 类标记可分组逐项显示/隐藏并持久化 | 已完成 |
+| M12 | v0.11.0：新增中国期货 5 分钟数据源（新浪期货，38 个主连 + 自定义合约，本地累积 / 区间预热 / 日盘夜盘时段）与多品种切换；新增 TradingView 风格手动画线工具（趋势线/射线/水平线/垂直线/平行通道/矩形/斐波那契/文字，选中拖动/改点/删除/图层开关/按品种持久化） | 已完成 |
 
 ---
 
@@ -433,6 +457,8 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | 各平台对亚盘/美盘边界的定义不完全一致 | 按用户口径：亚盘固定北京时间 09:00–15:00，美盘为美东 RTH 09:30–16:00（随美东 DST 换算到北京时间），并在界面展示当前口径与时间范围 |
 | 数据不实时 | 界面明确提示手动刷新；用户点击刷新时重新抓取，避免误以为是实时行情 |
 | 交易样本少 | 统计只作复盘；显式样本量提示；不展示收益承诺 |
+| 中国期货接口为非官方新浪财经接口，单次最多约 1023 根且末尾可能带未来占位行 | 每次刷新合并到本地累积库并过滤 `d > now + 5 分钟` 的占位行；失败回退本地库；区间覆盖不足时报 `DATA_RANGE_UNAVAILABLE` 并提示可用范围；不把期货接入模拟交易以免混淆 USD 口径 |
+| 手动画线只保存在浏览器 `localStorage` | 界面注明按品种保存在本机；不参与后端导出；清理浏览器数据会丢失；数据结构带版本前缀 `gold-pa-drawings-v1:`，读取时校验非法项 |
 
 待定但不阻塞实现：
 1. 是否把默认展示改成只看已确认；当前保留待审核 + 已确认。
@@ -462,3 +488,5 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | v0.8.1 | 2026-12-26 | 修复浏览器长期缓存旧 `index.html` 导致页面停留在旧版本（如 v0.6.2）看不到新功能：SPA 首页 `index.html` 返回 `Cache-Control: no-cache, must-revalidate`（重启服务后生效），前后端与文档版本统一为 v0.8.1 便于确认；支持用 `/?v=0.8.1` 等带参数链接直接绕过已缓存页面 |
 | v0.9.0 | 2026-12-26 | 按 TradingView 回放模拟交易重做并替换旧 `TradeModal` / `TradePanel` / 右侧「模拟交易」侧栏：新增 `replayTrading.ts` 净额账户撮合引擎（初始 $100,000、杠杆 1:100、数量单位盎司；市价 / 限价 / 止损挂单、括号止损止盈、加仓加权均价、平半、反手；命令以 K 线时间锚定并事件溯源重算；阳线先低后高 / 阴线先高后低的 OHLC 路径，跳空按开盘价成交并给限价单价格改善，同价 挂单→止损→止盈；含保证金、净值、已实现资金曲线与完整统计、CSV 导出）；新增底部常驻交易条与可展开 `TradeDock`（持仓 / 订单 / 账户 / 统计 + 止损止盈与挂单弹层）；`ChartPanel` 支持叠加持仓色带、均价 / 止损 / 止盈 / 挂单价格线与可拖动标签、挂单标签取消、成交与平仓标记；`ReplayBar` 移除旧做多/做空按钮；未回放时点 `BUY/SELL` 自动从选中 K 线（否则第一根）进入回放；回放游标同步写入 URL `bar` 参数使刷新后交易状态一致；`localStorage` 换用 `gold-pa-replay-trading-v2`（旧 v1 数据不再使用）；前端引擎单测 21 项；前后端与文档版本统一为 v0.9.0 |
 | v0.10.0 | 2026-12-26 | 新增自定义抓取时间范围：`/api/data/fetch` 支持 `days` 1–30（>5 天按北京时间自然日区间回溯）与自定义 `start`/`end`（北京时间，最长 31 天，校验 422 `INVALID_RANGE`，无数据/失败 502 且保留旧 K 线）；TradingVue 新增 `begin`/`end` 墙钟区间抓取（额外 1 天预热前缀、合并本地库、无库时新建 `range_only`、失败回退本地同区间缓存），备用源按区间切片或报 `DATA_RANGE_UNAVAILABLE`；`fetch_runs` 新增 `range_start_utc` / `range_end_utc` / `range_days` 并自动迁移旧库，`summary` 输出 `range_mode` / `range_start_utc` / `range_end_utc` / `requested_days`，工作台与标注按精确 UTC 区间过滤；顶栏新增「时间范围」弹层（`FetchRangeMenu`、`fetchRange.ts`，含最近 N 天与自定义北京时间起止、快捷范围、校验与 `localStorage` 持久化），刷新/空态文案随范围变化；新增图表「显示」弹层（`LayersMenu`、`chartLayers.ts`），EMA20、规则标注标记、选中标注价位线、摆动点、楔形连线、交易日分隔线、模拟成交标记、持仓/挂单线与标签 8 类标记可独立显隐并持久化，`ChartPanel` 全图层受控，图例联动；后端测试 59 项；前后端与文档版本统一为 v0.10.0 |
+
+| v0.11.0 | 2026-12-26 | 新增中国期货 5 分钟数据源与多品种切换：`instruments.py` 品种目录（现货黄金 + 上期所/上期能源/大商所/郑商所/中金所 38 个主连 + 自定义期货合约正则校验，`config.get_settings(symbol)` 多品种配置，`/api/instruments`、`UNKNOWN_INSTRUMENT` 422）；`providers/cn_futures.py` 接入新浪期货 `getFewMinLine`（JSONP、北京时间墙钟、过滤未来占位行、`sina_futures_{SYMBOL}_5m_local.json` 本地累积合并与失败回退、区间 1 天预热与 `DATA_RANGE_UNAVAILABLE` 可用范围提示）；期货时段 `day 09:00–15:15 / night 21:00–次日 03:00`（`gold_session=day|night`，界面全部/日盘/夜盘），`workbench/bars/annotations/stats/export/fetch` 全部按 `symbol` 隔离，导出文件名含品种代码，`/api/data/demo` 期货 422 `DEMO_UNAVAILABLE`；前端新增 `InstrumentMenu` 品种菜单（搜索/分组/自定义合约）、URL `?symbol=` 同步、期货头部/来源 chip/时段条/空态/页脚适配，期货暂隐藏模拟交易条改为说明提示；新增 TradingView 风格手动画线：`chartDrawings.ts` 数据模型与按品种 `localStorage` 持久化、`DrawingToolbar` 工具条（光标/趋势线/射线/水平线/垂直线/平行通道/矩形/斐波那契回撤/文字标注 + 6 色 + 3 线宽 + 清空）、`ChartPanel` 高 DPI 画布叠加层（实时预览、选中高亮与控制点、整体拖动、控制点/通道宽度拖动、Delete 删除、Esc 取消、图层开关控制）与 `drawings` 图层（共 9 类），文字标注内联输入；新增前端画线单测 8 项（共 29 项）、后端测试 67 项（含期货解析/合并/回退/区间、品种隔离、期货时段）；前后端与文档版本统一为 v0.11.0 |

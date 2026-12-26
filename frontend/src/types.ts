@@ -1,7 +1,30 @@
 export type Direction = "long" | "short";
 export type AnnotationStatus = "pending" | "confirmed" | "rejected" | "expired";
-export type GoldSession = "asian" | "european" | "us" | null;
-export type SessionFilter = "all" | "asian" | "european" | "us";
+export type GoldSession = "asian" | "european" | "us" | "day" | "night" | null;
+export type SessionFilter = "all" | string;
+
+/** Selectable data source / instrument (spot gold or Chinese futures). */
+export interface InstrumentInfo {
+  symbol: string;
+  name: string;
+  market: string;
+  market_label: string;
+  exchange: string;
+  provider: string;
+  provider_label: string;
+  session_mode: string;
+  price_decimals: number;
+  tick_size: number;
+  sina_symbol?: string;
+  custom?: boolean;
+}
+
+export interface InstrumentsResponse {
+  active: string;
+  default: string;
+  instruments: InstrumentInfo[];
+  active_detail?: InstrumentInfo;
+}
 
 export interface GoldSessionWindow {
   start: number;
@@ -10,11 +33,13 @@ export interface GoldSessionWindow {
 }
 
 export interface GoldSessionConfig {
-  season: "summer" | "winter";
+  season: "summer" | "winter" | "cn_futures";
   dst: boolean;
   label: string;
   timezone: string;
-  windows: Record<"asian" | "european" | "us", GoldSessionWindow>;
+  /** Ordered session keys: gold = asian/european/us, futures = day/night. */
+  keys?: string[];
+  windows: Record<string, GoldSessionWindow>;
 }
 
 export interface Bar {
@@ -123,6 +148,12 @@ export interface Gap {
 
 export interface Summary {
   symbol: string;
+  symbol_name?: string;
+  market?: string;
+  market_label?: string;
+  exchange?: string;
+  provider_label?: string;
+  price_decimals?: number;
   interval: string;
   source: string | null;
   is_demo: boolean;
@@ -187,6 +218,18 @@ export interface PublicConfig {
   display_timezone: string;
   analyzer_version: string;
   gold_sessions?: GoldSessionConfig;
+  instrument?: {
+    symbol: string;
+    name: string;
+    market: string;
+    market_label?: string;
+    exchange?: string;
+    provider?: string;
+    provider_label?: string;
+    session_mode?: string;
+    price_decimals?: number;
+    tick_size?: number;
+  };
 }
 
 export interface Workbench {

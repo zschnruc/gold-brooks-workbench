@@ -70,10 +70,43 @@ def gold_session_meta(ts_utc: datetime | None = None) -> dict[str, Any]:
         "dst": season == "summer",
         "label": "夏令时（EDT）" if season == "summer" else "冬令时（EST）",
         "timezone": "Asia/Shanghai",
+        "keys": list(GOLD_SESSION_IDS),
         "windows": {
             name: {"start": start, "end": end, "text": text}
             for name, (start, end, text) in windows.items()
         },
+    }
+
+
+# Chinese futures (Beijing time): day session covers SHFE/DCE/CZCE 09:00-11:30,
+# 13:30-15:00 and CFFEX 09:30-11:30, 13:00-15:00 (all inside 09:00-15:15);
+# night session starts at 21:00 and ends at latest 02:30 (inside 21:00-03:00).
+CN_FUTURES_SESSION_IDS = ("day", "night")
+CN_FUTURES_SESSION_WINDOWS = {
+    "day": {"start": 9 * 60, "end": 15 * 60 + 15, "text": "09:00–15:15"},
+    "night": {"start": 21 * 60, "end": 27 * 60, "text": "21:00–次日 03:00"},
+}
+
+
+def futures_session_for(ts_utc: datetime) -> str | None:
+    """Classify a Chinese futures bar into day / night session (Beijing time)."""
+    local = ts_utc.astimezone(SHANGHAI)
+    minute_of_day = local.hour * 60 + local.minute
+    if minute_of_day >= CN_FUTURES_SESSION_WINDOWS["night"]["start"] or minute_of_day < 180:
+        return "night"
+    if CN_FUTURES_SESSION_WINDOWS["day"]["start"] <= minute_of_day < CN_FUTURES_SESSION_WINDOWS["day"]["end"]:
+        return "day"
+    return None
+
+
+def futures_session_meta() -> dict[str, Any]:
+    return {
+        "season": "cn_futures",
+        "dst": False,
+        "label": "日盘 / 夜盘（北京时间）",
+        "timezone": "Asia/Shanghai",
+        "keys": list(CN_FUTURES_SESSION_IDS),
+        "windows": {name: dict(win) for name, win in CN_FUTURES_SESSION_WINDOWS.items()},
     }
 
 

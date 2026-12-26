@@ -32,7 +32,8 @@ def _filename(workbench: dict[str, Any], ext: str) -> str:
     sessions = workbench.get("summary", {}).get("sessions") or []
     first = sessions[0] if sessions else "nodata"
     last = sessions[-1] if sessions else "nodata"
-    return f"xauusd_5m_{first}_{last}_annotations.{ext}"
+    symbol = str(workbench.get("symbol") or "xauusd").lower()
+    return f"{symbol}_5m_{first}_{last}_annotations.{ext}"
 
 
 def build_export(settings: Settings | None = None) -> dict[str, Any]:

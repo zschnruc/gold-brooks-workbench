@@ -69,6 +69,8 @@ export function goldSessionCN(session: string | null | undefined): string {
   if (session === "asian") return "亚盘";
   if (session === "european") return "欧盘";
   if (session === "us") return "美盘";
+  if (session === "day") return "日盘";
+  if (session === "night") return "夜盘";
   return "盘间休市";
 }
 

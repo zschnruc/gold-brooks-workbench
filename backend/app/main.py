@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from .config import get_settings
 from .db import get_conn, init_db
+from .instruments import DEFAULT_SYMBOL, UnknownInstrumentError, catalog_public, resolve_instrument
 from .providers.eastmoney import DataFetchError
 from .providers.market_data import fetch_market_data
 from .services.annotation_engine import AnnotationValidationError
@@ -32,7 +33,7 @@ from .services.workbench_service import (
     update_annotation,
 )
 
-app = FastAPI(title="Gold Brooks Workbench", version="0.10.0")
+app = FastAPI(title="Gold Brooks Workbench", version="0.11.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -75,10 +76,16 @@ async def _not_found_handler(_: Request, exc: NotFoundError) -> JSONResponse:
     return _error(404, "NOT_FOUND", str(exc))
 
 
+@app.exception_handler(UnknownInstrumentError)
+async def _instrument_handler(_: Request, exc: UnknownInstrumentError) -> JSONResponse:
+    return _error(422, "UNKNOWN_INSTRUMENT", str(exc))
+
+
 # ---------------------------------------------------------------------------
 # Request models
 # ---------------------------------------------------------------------------
 class FetchRequest(BaseModel):
+    symbol: str | None = None
     days: int = Field(default=3, ge=1, le=30)
     force_refresh: bool = False
     # Optional custom fetch window in Beijing time (YYYY-MM-DDTHH:MM). Both must be set.
@@ -87,6 +94,7 @@ class FetchRequest(BaseModel):
 
 
 class ManualAnnotationRequest(BaseModel):
+    symbol: str | None = None
     signal_bar_ts: str
     direction: str
     setup_code: str
@@ -131,6 +139,19 @@ def health() -> dict[str, Any]:
         "primary_source": "tradingvue",
         "tradingvue_symbol": "X:GOLD",
         "eastmoney_secid": settings.eastmoney_secid,
+        "default_instrument": DEFAULT_SYMBOL,
+        "instruments": len(catalog_public()),
+    }
+
+
+@app.get("/api/instruments")
+def instruments(symbol: str | None = Query(default=None)) -> dict[str, Any]:
+    active = resolve_instrument(symbol)
+    return {
+        "active": active.symbol,
+        "default": DEFAULT_SYMBOL,
+        "instruments": catalog_public(),
+        "active_detail": active.to_public(),
     }
 
 
@@ -143,7 +164,7 @@ _fetch_lock = threading.Lock()
 
 @app.post("/api/data/fetch")
 def data_fetch(req: FetchRequest) -> Any:
-    settings = get_settings()
+    settings = get_settings(req.symbol)
     has_start = req.start is not None and req.start.strip() != ""
     has_end = req.end is not None and req.end.strip() != ""
     if has_start != has_end:
@@ -189,18 +210,21 @@ def data_fetch(req: FetchRequest) -> Any:
 
 
 @app.post("/api/data/demo")
-def data_demo() -> dict[str, Any]:
-    return ingest_demo(get_settings())
+def data_demo(symbol: str | None = Query(default=None)) -> Any:
+    settings = get_settings(symbol)
+    if settings.market != "xauusd":
+        return _error(422, "DEMO_UNAVAILABLE", "演示数据仅支持现货黄金 XAUUSD；中国期货品种请使用手动抓取。")
+    return ingest_demo(settings)
 
 
 @app.get("/api/workbench")
-def workbench() -> dict[str, Any]:
-    return load_workbench(get_settings())
+def workbench(symbol: str | None = Query(default=None)) -> dict[str, Any]:
+    return load_workbench(get_settings(symbol))
 
 
 @app.get("/api/bars")
-def bars() -> dict[str, Any]:
-    wb = load_workbench(get_settings())
+def bars(symbol: str | None = Query(default=None)) -> dict[str, Any]:
+    wb = load_workbench(get_settings(symbol))
     return {
         "summary": wb["summary"],
         "bars": wb["bars"],
@@ -213,16 +237,19 @@ def bars() -> dict[str, Any]:
 
 @app.get("/api/annotations")
 def annotations(
+    symbol: str | None = Query(default=None),
     status: str | None = Query(default=None),
     direction: str | None = Query(default=None),
     setup_code: str | None = Query(default=None),
 ) -> list[dict[str, Any]]:
-    return list_annotations(get_settings(), status=status, direction=direction, setup_code=setup_code)
+    return list_annotations(get_settings(symbol), status=status, direction=direction, setup_code=setup_code)
 
 
 @app.post("/api/annotations")
 def annotation_create(req: ManualAnnotationRequest) -> dict[str, Any]:
-    return create_manual_annotation(req.model_dump(), get_settings())
+    payload = req.model_dump()
+    symbol = payload.pop("symbol", None)
+    return create_manual_annotation(payload, get_settings(symbol))
 
 
 @app.patch("/api/annotations/{annotation_id}")
@@ -244,13 +271,13 @@ def annotation_events(annotation_id: int) -> list[dict[str, Any]]:
 
 
 @app.get("/api/stats")
-def stats() -> dict[str, Any]:
-    return load_workbench(get_settings())["stats"]
+def stats(symbol: str | None = Query(default=None)) -> dict[str, Any]:
+    return load_workbench(get_settings(symbol))["stats"]
 
 
 @app.get("/api/export")
-def export(format: str = Query(default="json", pattern="^(json|csv)$")) -> Response:
-    settings = get_settings()
+def export(format: str = Query(default="json", pattern="^(json|csv)$"), symbol: str | None = Query(default=None)) -> Response:
+    settings = get_settings(symbol)
     if format == "csv":
         body, filename, media_type = export_csv(settings)
     else:

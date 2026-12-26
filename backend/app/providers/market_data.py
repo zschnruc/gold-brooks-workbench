@@ -5,6 +5,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from ..config import Settings
+from .cn_futures import fetch_cn_futures_klines
 from .cnbc import fetch_cnbc_klines
 from .eastmoney import DataFetchError, fetch_raw_klines
 from .tradingvue import RANGE_PRE_BUFFER, fetch_tradingvue_klines
@@ -34,7 +35,10 @@ def fetch_market_data(
     start_utc: datetime | None = None,
     end_utc: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Fetch XAUUSD 5m data with the source priority:
+    """Fetch 5m data for the active instrument.
+
+    Chinese futures (``settings.market == "cn_futures"``) are served by the
+    Sina futures provider; spot gold keeps the priority chain below.
 
     1. TradingVue ``X:GOLD`` (黄金现货/美元) — primary, local-first incremental.
     2. Eastmoney ``122.XAU`` — fallback when TradingVue has no local store and
@@ -44,13 +48,29 @@ def fetch_market_data(
     Each provider maintains its own local 5m store and returns that store when a
     refresh fails, so the chain only advances when a provider cannot serve any
     data at all. The returned meta carries ``source`` (``tradingvue`` /
-    ``eastmoney`` / ``cnbc``), ``fallback`` and ``primary_errors``.
+    ``eastmoney`` / ``cnbc`` / ``sina_futures``), ``fallback`` and ``primary_errors``.
 
     When ``start_utc`` / ``end_utc`` are supplied the window is fetched
     explicitly: TradingVue is queried by date range, while the fallback
     providers can only serve what their latest rolling window/time store holds
     (the slice is filtered to the requested range).
     """
+    if getattr(settings, "market", "xauusd") == "cn_futures":
+        rows, meta = fetch_cn_futures_klines(
+            settings,
+            force_refresh=force_refresh,
+            start_utc=start_utc,
+            end_utc=end_utc,
+        )
+        meta = dict(meta)
+        return rows, {
+            **meta,
+            "source": "sina_futures",
+            "fallback": False,
+            "primary_errors": [],
+            "errors": list(meta.get("errors") or []),
+        }
+
     if start_utc is not None and end_utc is not None:
         return _fetch_market_data_range(settings, force_refresh, start_utc, end_utc)
 

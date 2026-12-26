@@ -327,3 +327,77 @@ def test_custom_range_fetch_filters_display_and_validates(client, monkeypatch):
     # The failed attempt must not wipe the previously loaded bars.
     wb = client.get("/api/workbench").json()
     assert wb["summary"]["bar_count"] == 73
+
+
+def test_instruments_catalog_and_futures_symbol_isolation(client, monkeypatch):
+    from app.services.demo_data import generate_demo_raw_rows
+
+    cat = client.get("/api/instruments").json()
+    assert cat["default"] == "XAUUSD" and cat["active"] == "XAUUSD"
+    symbols = {i["symbol"] for i in cat["instruments"]}
+    assert {"XAUUSD", "AU0", "RB0", "SC0", "IF0", "IM0"} <= symbols
+    au = next(i for i in cat["instruments"] if i["symbol"] == "AU0")
+    assert au["market"] == "cn_futures" and au["provider"] == "sina_futures" and au["tick_size"] == 0.02
+
+    # Unknown codes are rejected with a readable 422; custom futures codes resolve.
+    bad = client.get("/api/workbench?symbol=NOPE")
+    assert bad.status_code == 422 and bad.json()["error"]["code"] == "UNKNOWN_INSTRUMENT"
+    custom = client.get("/api/workbench?symbol=rb2605")
+    assert custom.status_code == 200
+    assert custom.json()["summary"]["symbol"] == "RB2605"
+    assert custom.json()["summary"]["market"] == "cn_futures"
+
+    # Futures sessions/config are day/night; demo data is gold-only.
+    before = client.get("/api/workbench?symbol=AU0").json()
+    assert before["has_data"] is False
+    assert before["config"]["gold_sessions"]["season"] == "cn_futures"
+    assert before["config"]["gold_sessions"]["keys"] == ["day", "night"]
+    assert client.post("/api/data/demo?symbol=AU0").status_code == 422
+
+    captured = {}
+
+    def fake_fetch(settings, force_refresh=False, start_utc=None, end_utc=None):
+        captured["symbol"] = settings.symbol
+        captured["market"] = settings.market
+        captured["tick"] = settings.tick_size
+        captured["session_mode"] = settings.session_mode
+        return (
+            generate_demo_raw_rows(),
+            {
+                "source": "sina_futures",
+                "fallback": False,
+                "from_cache": False,
+                "fetched_at": "2026-12-26T07:00:00Z",
+                "meta": {"fetch_mode": "sina_futures_5m", "sync_mode": "sina_full", "bars_added": 900},
+                "errors": [],
+            },
+        )
+
+    monkeypatch.setattr("app.main.fetch_market_data", fake_fetch)
+    r = client.post("/api/data/fetch", json={"symbol": "AU0", "days": 3})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert captured == {"symbol": "AU0", "market": "cn_futures", "tick": 0.02, "session_mode": "cn_futures"}
+    s = data["summary"]
+    assert s["symbol"] == "AU0" and s["symbol_name"] == "沪金主连" and s["market"] == "cn_futures"
+    assert s["source"] == "sina_futures" and s["provider_label"] == "新浪期货"
+    assert set(s["sessions"]) == {"2026-12-17", "2026-12-18", "2026-12-21"}
+    assert all(b["gold_session"] in {"day", "night", None} for b in data["bars"])
+    assert any(b["gold_session"] == "day" for b in data["bars"])
+    assert len(data["annotations"]) > 0
+    assert all(a["symbol"] == "AU0" for a in data["annotations"])
+    assert all(a["gold_session"] in {"day", "night", None} for a in data["annotations"])
+
+    # Gold stays empty and isolated from the futures fetch.
+    gold = client.get("/api/workbench").json()
+    assert gold["has_data"] is False
+    assert client.get("/api/annotations?symbol=AU0").json()
+    assert client.get("/api/annotations").json() == []
+    assert client.get("/api/stats?symbol=AU0").json()["total"] == len(data["annotations"])
+
+    # Export follows the symbol and keeps futures annotations separate.
+    exp = client.get("/api/export?format=json&symbol=AU0")
+    assert exp.status_code == 200
+    assert exp.json()["symbol"] == "AU0"
+    assert len(exp.json()["annotations"]) == len(data["annotations"])
+    assert "au0_5m_" in exp.headers["content-disposition"]

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.services.sessions import (
     compute_gaps,
@@ -108,3 +108,18 @@ def test_gold_session_meta_reflects_season():
     assert summer["windows"]["asian"]["text"] == "09:00–15:00"
     assert summer["windows"]["european"]["text"] == "15:00–21:30"
     assert summer["windows"]["us"]["text"] == "21:30–次日 04:00"
+
+
+def test_futures_session_day_night_and_meta():
+    from app.services.sessions import futures_session_for, futures_session_meta
+
+    bj = timezone(timedelta(hours=8))
+    assert futures_session_for(datetime(2026, 12, 25, 9, 30, tzinfo=bj)) == "day"
+    assert futures_session_for(datetime(2026, 12, 25, 15, 10, tzinfo=bj)) == "day"
+    assert futures_session_for(datetime(2026, 12, 25, 21, 5, tzinfo=bj)) == "night"
+    assert futures_session_for(datetime(2026, 12, 26, 2, 30, tzinfo=bj)) == "night"
+    assert futures_session_for(datetime(2026, 12, 25, 16, 30, tzinfo=bj)) is None
+    meta = futures_session_meta()
+    assert meta["season"] == "cn_futures" and meta["keys"] == ["day", "night"]
+    assert meta["windows"]["day"]["text"] == "09:00–15:15"
+    assert meta["windows"]["night"]["text"] == "21:00–次日 03:00"

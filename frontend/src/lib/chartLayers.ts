@@ -19,6 +19,8 @@ export interface ChartLayers {
   tradeMarks: boolean;
   /** Paper-trading price lines, draggable tags and risk/reward bands (position + working orders). */
   tradeLines: boolean;
+  /** Hand-drawn trend lines, channels, rectangles, fibonacci retracements and text notes. */
+  drawings: boolean;
 }
 
 export type ChartLayerKey = keyof ChartLayers;
@@ -34,6 +36,7 @@ export const DEFAULT_CHART_LAYERS: ChartLayers = {
   sessions: true,
   tradeMarks: true,
   tradeLines: true,
+  drawings: true,
 };
 
 export interface ChartLayerMeta {
@@ -64,6 +67,10 @@ export const CHART_LAYER_GROUPS: ChartLayerGroup[] = [
   {
     title: "时段",
     items: [{ key: "sessions", label: "交易日分隔线", hint: "交易日竖向分隔与日期" }],
+  },
+  {
+    title: "手动画线",
+    items: [{ key: "drawings", label: "手动画线", hint: "趋势线 / 射线 / 水平线 / 垂直线 / 平行通道 / 矩形 / 斐波那契 / 文字" }],
   },
   {
     title: "模拟交易",

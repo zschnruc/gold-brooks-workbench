@@ -20,7 +20,16 @@ from .data_service import NormalizedData, bar_to_db_row, hash_bars, normalize_ra
 from .demo_data import generate_demo_raw_rows
 from .legacy_analyzer import AnalysisResult, Bar
 from .pa_v2_adapter import ANALYZER_VERSION, analyze_bars_v2
-from .sessions import compute_gaps, gold_session_for, gold_session_meta, iso_utc, parse_iso_utc, session_date_for
+from .sessions import (
+    compute_gaps,
+    futures_session_for,
+    futures_session_meta,
+    gold_session_for,
+    gold_session_meta,
+    iso_utc,
+    parse_iso_utc,
+    session_date_for,
+)
 from .stats import compute_stats
 
 
@@ -74,6 +83,19 @@ def _complete_bars(all_bars: list[Bar]) -> list[Bar]:
     for i, b in enumerate(complete):
         b.index = i
     return complete
+
+
+def session_for_bar(settings: Settings, ts_utc: datetime) -> str | None:
+    """Session tag for a bar: gold Asia/Europe/US, or Chinese futures day/night."""
+    if settings.session_mode == "cn_futures":
+        return futures_session_for(ts_utc)
+    return gold_session_for(ts_utc)
+
+
+def session_meta_for(settings: Settings) -> dict[str, Any]:
+    if settings.session_mode == "cn_futures":
+        return futures_session_meta()
+    return gold_session_meta()
 
 
 def _analysis_from_db(conn: sqlite3.Connection, settings: Settings) -> tuple[list[Bar], AnalysisResult]:
@@ -252,7 +274,8 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
     try:
         all_bars = _load_all_bars(conn, settings)
         latest_run_row = conn.execute(
-            "SELECT * FROM fetch_runs WHERE status='success' ORDER BY id DESC LIMIT 1"
+            "SELECT * FROM fetch_runs WHERE status='success' AND symbol=? AND interval=? ORDER BY id DESC LIMIT 1",
+            (settings.symbol, settings.interval),
         ).fetchone()
         latest_run = dict(latest_run_row) if latest_run_row else None
 
@@ -261,6 +284,12 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
                 "has_data": False,
                 "summary": {
                     "symbol": settings.symbol,
+                    "symbol_name": settings.symbol_name,
+                    "market": settings.market,
+                    "market_label": settings.market_label,
+                    "exchange": settings.exchange,
+                    "provider_label": settings.provider_label,
+                    "price_decimals": settings.price_decimals,
                     "interval": settings.interval,
                     "source": None,
                     "is_demo": False,
@@ -347,7 +376,7 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
                     "bar_type_zh": enr["bar_type_zh"] if enr else None,
                     "market_cycle": enr["market_cycle"] if enr else None,
                     "always_in": enr.get("always_in") if enr else None,
-                    "gold_session": gold_session_for(b.ts_utc),
+                    "gold_session": session_for_bar(settings, b.ts_utc),
                 }
             )
 
@@ -384,7 +413,7 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
                     continue
             pub = _public_annotation(d)
             try:
-                pub["gold_session"] = gold_session_for(parse_iso_utc(pub["signal_bar_ts"]))
+                pub["gold_session"] = session_for_bar(settings, parse_iso_utc(pub["signal_bar_ts"]))
             except (KeyError, TypeError, ValueError):
                 pub["gold_session"] = None
             annotations.append(pub)
@@ -431,6 +460,12 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
 
         summary = {
             "symbol": settings.symbol,
+            "symbol_name": settings.symbol_name,
+            "market": settings.market,
+            "market_label": settings.market_label,
+            "exchange": settings.exchange,
+            "provider_label": settings.provider_label,
+            "price_decimals": settings.price_decimals,
             "interval": settings.interval,
             "source": source,
             "is_demo": source == "demo",
@@ -492,7 +527,19 @@ def _public_config(settings: Settings) -> dict[str, Any]:
         "default_days": settings.default_days,
         "display_timezone": settings.timezone_display,
         "analyzer_version": ANALYZER_VERSION,
-        "gold_sessions": gold_session_meta(),
+        "gold_sessions": session_meta_for(settings),
+        "instrument": {
+            "symbol": settings.symbol,
+            "name": settings.symbol_name,
+            "market": settings.market,
+            "market_label": settings.market_label,
+            "exchange": settings.exchange,
+            "provider": settings.provider,
+            "provider_label": settings.provider_label,
+            "session_mode": settings.session_mode,
+            "price_decimals": settings.price_decimals,
+            "tick_size": settings.tick_size,
+        },
     }
 
 
@@ -590,7 +637,8 @@ def create_manual_annotation(payload: dict[str, Any], settings: Settings | None 
         all_sessions = sorted({b.session_date for b in complete})
         display_sessions = set(all_sessions[-settings.default_days:])
         latest_run = conn.execute(
-            "SELECT data_hash FROM fetch_runs WHERE status='success' ORDER BY id DESC LIMIT 1"
+            "SELECT data_hash FROM fetch_runs WHERE status='success' AND symbol=? AND interval=? ORDER BY id DESC LIMIT 1",
+            (settings.symbol, settings.interval),
         ).fetchone()
         data_hash = latest_run["data_hash"] if latest_run else hash_bars(complete)
         ann = build_manual_annotation(
