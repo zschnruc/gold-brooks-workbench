@@ -464,7 +464,7 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
             "market": settings.market,
             "market_label": settings.market_label,
             "exchange": settings.exchange,
-            "provider_label": settings.provider_label,
+            "provider_label": _provider_label_for(settings, source),
             "price_decimals": settings.price_decimals,
             "interval": settings.interval,
             "source": source,
@@ -515,6 +515,16 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
         }
     finally:
         conn.close()
+
+
+def _provider_label_for(settings: Settings, source: str | None) -> str:
+    """Show the provider that actually served the latest futures fetch."""
+    if getattr(settings, "market", "xauusd") == "cn_futures":
+        if source == "sina_futures":
+            return "新浪期货"
+        if source == "eastmoney_futures":
+            return "东方财富期货"
+    return settings.provider_label
 
 
 def _public_config(settings: Settings) -> dict[str, Any]:

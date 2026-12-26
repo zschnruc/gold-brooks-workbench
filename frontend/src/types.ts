@@ -16,6 +16,7 @@ export interface InstrumentInfo {
   price_decimals: number;
   tick_size: number;
   sina_symbol?: string;
+  eastmoney_secid?: string;
   custom?: boolean;
 }
 

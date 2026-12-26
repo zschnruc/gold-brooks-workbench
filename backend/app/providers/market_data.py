@@ -38,7 +38,9 @@ def fetch_market_data(
     """Fetch 5m data for the active instrument.
 
     Chinese futures (``settings.market == "cn_futures"``) are served by the
-    Sina futures provider; spot gold keeps the priority chain below.
+    Eastmoney futures provider (``eastmoney_futures``) with a Sina futures
+    fallback (``sina_futures``) and a per-symbol local store; spot gold keeps
+    the priority chain below.
 
     1. TradingVue ``X:GOLD`` (黄金现货/美元) — primary, local-first incremental.
     2. Eastmoney ``122.XAU`` — fallback when TradingVue has no local store and
@@ -48,7 +50,8 @@ def fetch_market_data(
     Each provider maintains its own local 5m store and returns that store when a
     refresh fails, so the chain only advances when a provider cannot serve any
     data at all. The returned meta carries ``source`` (``tradingvue`` /
-    ``eastmoney`` / ``cnbc`` / ``sina_futures``), ``fallback`` and ``primary_errors``.
+    ``eastmoney`` / ``cnbc`` / ``eastmoney_futures`` / ``sina_futures``),
+    ``fallback`` and ``primary_errors``.
 
     When ``start_utc`` / ``end_utc`` are supplied the window is fetched
     explicitly: TradingVue is queried by date range, while the fallback
@@ -63,11 +66,13 @@ def fetch_market_data(
             end_utc=end_utc,
         )
         meta = dict(meta)
+        inner = dict(meta.get("meta") or {})
+        primary_error = inner.get("primary_error")
         return rows, {
             **meta,
-            "source": "sina_futures",
-            "fallback": False,
-            "primary_errors": [],
+            "source": meta.get("source") or "eastmoney_futures",
+            "fallback": bool(inner.get("fallback_used")),
+            "primary_errors": [primary_error] if primary_error else [],
             "errors": list(meta.get("errors") or []),
         }
 

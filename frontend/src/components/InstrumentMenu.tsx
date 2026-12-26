@@ -115,14 +115,14 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
               onKeyDown={(e) => {
                 if (e.key === "Enter" && customCode) pick(customCode);
               }}
-              placeholder="搜索代码或名称：AU0 / 螺纹钢 / RB2605"
+              placeholder="搜索代码或名称：AU0 / 螺纹钢 / RB2705"
               aria-label="搜索期货品种或合约代码"
               spellCheck={false}
             />
           </div>
           <div className="instrument-list">
             {groups.length === 0 && !customCode && (
-              <div className="instrument-empty">没有匹配的品种；可直接输入期货合约代码（如 RB2605）</div>
+              <div className="instrument-empty">没有匹配的品种；可直接输入期货合约代码（如 RB2705）</div>
             )}
             {groups.map((group) => (
               <div className="instrument-group" key={group.title}>
@@ -153,13 +153,13 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
                 <div className="instrument-group-title">自定义合约</div>
                 <button type="button" className="instrument-item custom" onClick={() => pick(customCode)}>
                   <span className="instrument-item-code">{customCode}</span>
-                  <span className="instrument-item-name">使用自定义期货合约代码（新浪期货 5 分钟）</span>
+                  <span className="instrument-item-name">使用自定义期货合约代码（东方财富期货 5 分钟，不可用时回退新浪期货）</span>
                 </button>
               </div>
             )}
           </div>
           <div className="instrument-pop-foot">
-            <span>期货数据源：新浪期货 5 分钟（约 1023 根滚动窗口，本地持续累积）</span>
+            <span>期货数据源：东方财富期货 5 分钟（主源，失败回退新浪期货；本地持续累积）</span>
           </div>
         </div>
       )}

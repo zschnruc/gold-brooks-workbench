@@ -337,14 +337,16 @@ def test_instruments_catalog_and_futures_symbol_isolation(client, monkeypatch):
     symbols = {i["symbol"] for i in cat["instruments"]}
     assert {"XAUUSD", "AU0", "RB0", "SC0", "IF0", "IM0"} <= symbols
     au = next(i for i in cat["instruments"] if i["symbol"] == "AU0")
-    assert au["market"] == "cn_futures" and au["provider"] == "sina_futures" and au["tick_size"] == 0.02
+    assert au["market"] == "cn_futures" and au["tick_size"] == 0.02
+    assert au["provider"] == "eastmoney_futures" and au["provider_label"] == "东方财富期货"
+    assert au["eastmoney_secid"] == "113.aum" and au["sina_symbol"] == "AU0"
 
     # Unknown codes are rejected with a readable 422; custom futures codes resolve.
     bad = client.get("/api/workbench?symbol=NOPE")
     assert bad.status_code == 422 and bad.json()["error"]["code"] == "UNKNOWN_INSTRUMENT"
-    custom = client.get("/api/workbench?symbol=rb2605")
+    custom = client.get("/api/workbench?symbol=rb2705")
     assert custom.status_code == 200
-    assert custom.json()["summary"]["symbol"] == "RB2605"
+    assert custom.json()["summary"]["symbol"] == "RB2705"
     assert custom.json()["summary"]["market"] == "cn_futures"
 
     # Futures sessions/config are day/night; demo data is gold-only.
@@ -364,11 +366,18 @@ def test_instruments_catalog_and_futures_symbol_isolation(client, monkeypatch):
         return (
             generate_demo_raw_rows(),
             {
-                "source": "sina_futures",
+                "source": "eastmoney_futures",
                 "fallback": False,
                 "from_cache": False,
                 "fetched_at": "2026-12-26T07:00:00Z",
-                "meta": {"fetch_mode": "sina_futures_5m", "sync_mode": "sina_full", "bars_added": 900},
+                "meta": {
+                    "fetch_mode": "eastmoney_futures_kline_5m",
+                    "sync_mode": "eastmoney_full",
+                    "bars_added": 900,
+                    "primary_source": "eastmoney_futures",
+                    "fallback_used": False,
+                    "primary_error": None,
+                },
                 "errors": [],
             },
         )
@@ -380,7 +389,7 @@ def test_instruments_catalog_and_futures_symbol_isolation(client, monkeypatch):
     assert captured == {"symbol": "AU0", "market": "cn_futures", "tick": 0.02, "session_mode": "cn_futures"}
     s = data["summary"]
     assert s["symbol"] == "AU0" and s["symbol_name"] == "沪金主连" and s["market"] == "cn_futures"
-    assert s["source"] == "sina_futures" and s["provider_label"] == "新浪期货"
+    assert s["source"] == "eastmoney_futures" and s["provider_label"] == "东方财富期货"
     assert set(s["sessions"]) == {"2026-12-17", "2026-12-18", "2026-12-21"}
     assert all(b["gold_session"] in {"day", "night", None} for b in data["bars"])
     assert any(b["gold_session"] == "day" for b in data["bars"])
@@ -401,3 +410,32 @@ def test_instruments_catalog_and_futures_symbol_isolation(client, monkeypatch):
     assert exp.json()["symbol"] == "AU0"
     assert len(exp.json()["annotations"]) == len(data["annotations"])
     assert "au0_5m_" in exp.headers["content-disposition"]
+
+    # Sina fallback is reflected in the summary provider label.
+    def fake_fetch_fallback(settings, force_refresh=False, start_utc=None, end_utc=None):
+        return (
+            generate_demo_raw_rows(),
+            {
+                "source": "sina_futures",
+                "fallback": True,
+                "from_cache": False,
+                "fetched_at": "2026-12-26T07:00:00Z",
+                "meta": {
+                    "fetch_mode": "sina_futures_5m",
+                    "sync_mode": "sina_full",
+                    "bars_added": 0,
+                    "primary_source": "eastmoney_futures",
+                    "fallback_used": True,
+                    "primary_error": "DATA_EMPTY: 东方财富期货接口返回空响应",
+                },
+                "errors": ["东方财富期货：DATA_EMPTY: 东方财富期货接口返回空响应"],
+            },
+        )
+
+    monkeypatch.setattr("app.main.fetch_market_data", fake_fetch_fallback)
+    fb = client.post("/api/data/fetch", json={"symbol": "AU0", "days": 3})
+    assert fb.status_code == 200, fb.text
+    fbd = fb.json()
+    assert fbd["summary"]["source"] == "sina_futures"
+    assert fbd["summary"]["provider_label"] == "新浪期货"
+    assert fbd["ingest"]["meta"]["fallback_used"] is True

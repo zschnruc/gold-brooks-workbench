@@ -144,7 +144,7 @@ function EmptyState({
           {isFutures ? (
             <>
               手动抓取 <strong>{symbol}</strong>（{instrumentName}）5 分钟 K 线并做规则分析，数据来自
-              <strong>{providerLabel}</strong>：单次返回最近约 1023 根 5 分钟 K 线，并持续累积到本地缓存。默认展示最近 3 个
+              <strong>{providerLabel}</strong>：单次返回最近约 4000 根 5 分钟 K 线（主源不可用时自动回退新浪期货），并持续累积到本地缓存。默认展示最近 3 个
               <strong>北京时间自然日</strong>，也可以在右上角「时间范围」选择最近 1–30 天或指定任意北京时间的起止区间（超出可用历史时会提示覆盖范围）。规则引擎按
               <code>pa_analyzer.py</code> 的逻辑识别 H/L 计数、楔形、摆动点与市场周期，并补全触发、止损与目标；你可以逐条确认、驳回、修改，或手动新增标注。
             </>
@@ -252,7 +252,7 @@ function PriceHeader({
           {summary.symbol_name ?? (summary.market === "cn_futures" ? "中国期货" : "现货黄金 / 美元")}
           {summary.market === "cn_futures" && summary.exchange ? ` · ${summary.exchange}` : ""}
         </span>
-        {summary.market === "cn_futures" && <span className="futures-badge">{summary.provider_label ?? "新浪期货"}</span>}
+        {summary.market === "cn_futures" && <span className="futures-badge">{summary.provider_label ?? "东方财富期货"}</span>}
       </div>
       <div className="price-row">
         <span className={`last-price ${up ? "up" : "down"}`}>{fmtPrice(lastClose)}</span>
@@ -404,9 +404,11 @@ function App() {
         ? "东方财富"
         : src === "cnbc"
           ? "CNBC"
-          : src === "sina_futures"
-            ? "新浪期货"
-            : "行情源";
+          : src === "eastmoney_futures"
+            ? "东方财富期货"
+            : src === "sina_futures"
+              ? "新浪期货"
+              : "行情源";
 
   const afterDataLoaded = useCallback(
     (
@@ -416,6 +418,8 @@ function App() {
         cached?: boolean;
         fallback?: boolean;
         source?: string;
+        futuresFallback?: boolean;
+        futuresPrimaryError?: string;
         eastmoneyMode?: string;
         cacheReason?: string;
         syncMode?: string;
@@ -451,6 +455,16 @@ function App() {
         showToast({
           type: "success",
           message: `已通过${isEastmoneyFallback ? "东方财富" : "CNBC 备用源"}抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注`,
+        });
+      } else if (opts.futuresFallback) {
+        const detail = opts.futuresPrimaryError ? `（${opts.futuresPrimaryError}）` : "";
+        setBanner({
+          type: "info",
+          message: `东方财富期货主源本次不可用${detail}，已自动回退新浪期货备用源抓取 ${data.summary.bar_count} 根 5 分钟 K 线并合并到本地累积库。`,
+        });
+        showToast({
+          type: "success",
+          message: `已通过新浪期货备用源抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注`,
         });
       } else if (opts.cached) {
         const reason = opts.cacheReason || "network_error";
@@ -511,6 +525,9 @@ function App() {
           cacheReason: typeof data.ingest?.cache_reason === "string" ? data.ingest.cache_reason : undefined,
           fallback: data.summary.source === "eastmoney" || data.summary.source === "cnbc",
           source: data.summary.source ?? undefined,
+          futuresFallback: Boolean(data.ingest?.meta?.fallback_used),
+          futuresPrimaryError:
+            typeof data.ingest?.meta?.primary_error === "string" ? data.ingest.meta.primary_error : undefined,
           eastmoneyMode: typeof data.ingest?.meta?.fetch_mode === "string" ? data.ingest.meta.fetch_mode : undefined,
           syncMode: typeof data.ingest?.meta?.sync_mode === "string" ? data.ingest.meta.sync_mode : undefined,
           barsAdded: typeof data.ingest?.meta?.bars_added === "number" ? data.ingest.meta.bars_added : undefined,
@@ -646,7 +663,9 @@ function App() {
       ? wb.summary.symbol_name ?? activeInfo?.name ?? (isFutures ? "中国期货" : "现货黄金 / 美元")
       : activeInfo?.name ?? (isFutures ? "中国期货" : "现货黄金 / 美元");
   const activeProviderLabel =
-    activeInfo?.provider_label ?? wb?.config?.instrument?.provider_label ?? (isFutures ? "新浪期货" : "TradingVue");
+    isFutures && wb?.summary.source === "sina_futures"
+      ? "新浪期货"
+      : activeInfo?.provider_label ?? wb?.config?.instrument?.provider_label ?? (isFutures ? "东方财富期货" : "TradingVue");
 
   const sessionKeys = useMemo(() => {
     const keys = wb?.config?.gold_sessions?.keys;
@@ -1224,8 +1243,18 @@ function App() {
     <span className="source-chip fallback" title="TradingVue 与东方财富均不可达时的最后备用源：CNBC 现货黄金 XAU= 5 分钟 K 线">
       <i /> CNBC 备用源 · XAU=
     </span>
+  ) : summary?.source === "eastmoney_futures" ? (
+    <span
+      className="source-chip futures"
+      title={`东方财富期货 ${summary.symbol} 5 分钟 K 线（push2his kline/get klt=5，单次约 4000 根）；数据保存在本地并持续累积，主源不可用时自动回退新浪期货`}
+    >
+      <i /> 东方财富期货 · {summary.symbol}
+    </span>
   ) : summary?.source === "sina_futures" ? (
-    <span className="source-chip futures" title={`新浪期货 ${summary.symbol} 5 分钟 K 线（InnerFuturesNewService.getFewMinLine）；数据保存在本地并持续累积，刷新时合并最新滚动窗口`}>
+    <span
+      className="source-chip futures fallback"
+      title={`东方财富期货不可用时的备用源：新浪期货 ${summary.symbol} 5 分钟 K 线（InnerFuturesNewService.getFewMinLine）；数据保存在本地并持续累积`}
+    >
       <i /> 新浪期货 · {summary.symbol}
     </span>
   ) : null;
@@ -1290,7 +1319,7 @@ function App() {
             title={
               fetchRange.mode === "days"
                 ? isFutures
-                  ? `手动刷新：按「${rangeLabel(fetchRange)}」向新浪期货抓取 ${activeSymbol} 5 分钟 K 线并重新分析；接口不可用时回退本地缓存（不自动轮询、不做实时推送）`
+                  ? `手动刷新：按「${rangeLabel(fetchRange)}」向东方财富期货抓取 ${activeSymbol} 5 分钟 K 线（不可用时自动回退新浪期货）并重新分析；数据保存在本地持续累积（不自动轮询、不做实时推送）`
                   : `手动刷新：按「${rangeLabel(fetchRange)}」向 TradingVue（X:GOLD，失败时回退东方财富/CNBC）抓取并重新分析；5 天以内优先使用本地增量缓存，未收盘或处于退避期时不发请求（不自动轮询、不做实时推送）`
                 : `手动刷新：按所选北京时间区间 ${rangeLabel(fetchRange)} 抓取并重新分析（不自动轮询、不做实时推送）`
             }
@@ -1671,14 +1700,16 @@ function App() {
                 ? "合成演示数据"
                 : summary.source === "tradingvue"
                   ? "TradingVue X:GOLD"
+                : summary.source === "eastmoney_futures"
+                  ? `东方财富期货 ${summary.symbol}`
                   : summary.source === "sina_futures"
-                    ? `新浪期货 ${summary.symbol}`
+                    ? `新浪期货 ${summary.symbol}（备用源）`
                     : summary.source === "cnbc"
                       ? "CNBC 备用源 XAU="
                       : summary.source === "eastmoney"
                         ? "东方财富 122.XAU"
                         : isFutures
-                          ? `新浪期货 ${activeSymbol}`
+                          ? `东方财富期货 ${activeSymbol}`
                           : "TradingVue X:GOLD"}{" "}
               · 数据指纹 {summary.data_hash_short || "—"} ·{" "}
               {summary.fetched_at ? `抓取于 ${fmtShort(summary.fetched_at)}` : "—"}
@@ -1688,7 +1719,7 @@ function App() {
             "pa_analyzer_v2.0 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.11.0</span>
+        <span className="footer-right">Gold Brooks Workbench v0.11.1</span>
       </footer>
 
       <NewAnnotationModal

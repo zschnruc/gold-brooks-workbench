@@ -1,15 +1,26 @@
-"""Chinese futures 5-minute K-line provider (Sina Finance futures endpoint).
+"""Chinese futures 5-minute K-line provider (Eastmoney primary, Sina fallback).
 
-Sina's ``InnerFuturesNewService.getFewMinLine`` returns a JSONP array of the most
-recent ~1023 five-minute bars for a continuous main contract (``AU0``, ``RB0``,
-``IF0`` …) or a specific contract month (``RB2605``).  Timestamps are Beijing
-wall time; night-session bars after midnight keep the natural Beijing date.  The
-feed occasionally appends a placeholder bar dated at the next trading day's
-00:00, which is filtered out because it lies in the future.
+Primary — Eastmoney futures 5m kline
+    ``GET https://push2his.eastmoney.com/api/qt/stock/kline/get`` with
+    ``secid=<market>.<code>`` (e.g. ``113.rbm`` for 螺纹钢主连, ``113.rb2705``
+    for a specific month, ``115.SA705`` for 郑商所, ``220.IFM`` for 中金所),
+    ``klt=5&fqt=1``.  Rows are end-labelled Beijing wall-clock 5-minute bars
+    ``time,open,close,high,low,volume,...``; a full pull returns the latest
+    ~4000 bars (about 2–3 months) and ``beg``/``end`` (YYYYMMDD) can be used
+    for explicit date ranges.  Requests go through the direct-IPv4 helper in
+    :mod:`app.providers.eastmoney` because Eastmoney's edge aggressively
+    rate-limits ordinary HTTP clients.  When Eastmoney is rate-limited it
+    returns an empty response for a few minutes, so the provider falls back.
 
-Each symbol keeps its own local JSON store.  Every manual refresh merges the
-incoming window into that store, so history keeps accumulating across refreshes
-and a failed network request can still be served from the local cache.
+Fallback — Sina futures 5m
+    ``InnerFuturesNewService.getFewMinLine?symbol=AU0&type=5`` (JSONP).  It
+    returns about 1023 rolling 5-minute bars and occasionally appends a
+    future-dated placeholder bar (next trading day 00:00), which is filtered.
+
+Each symbol keeps one local JSON store (``cn_futures_{SYMBOL}_5m_local.json``).
+Every refresh merges the incoming bars into that store (``bars_added`` /
+``bars_updated``) so history keeps accumulating across sources and refreshes,
+and a failed refresh can still serve the accumulated local bars.
 """
 from __future__ import annotations
 
@@ -24,7 +35,15 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from ..config import Settings
-from .eastmoney import DataFetchError
+from .eastmoney import DataFetchError, _https_get_json
+
+EASTMONEY_HOST = "push2his.eastmoney.com"
+EASTMONEY_KLINE_PATH = "/api/qt/stock/kline/get"
+EASTMONEY_KLINE_UT = "fa5fd1943c7b386f172d6893dbfba10b"
+EASTMONEY_KLINE_FIELDS1 = "f1,f2,f3,f4,f5,f6"
+EASTMONEY_KLINE_FIELDS2 = "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"
+EASTMONEY_FUTURES_LMT = 5000
+EASTMONEY_RANGE_LMT = 10000
 
 SINA_FEW_MIN_URL = (
     "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/"
@@ -32,7 +51,6 @@ SINA_FEW_MIN_URL = (
 )
 BEIJING_TZ = ZoneInfo("Asia/Shanghai")
 RANGE_PRE_BUFFER = timedelta(days=1)
-RANGE_POST_BUFFER = timedelta(minutes=15)
 
 HEADERS = {
     "User-Agent": (
@@ -57,11 +75,130 @@ def _beijing_key(dt_utc: datetime) -> str:
 
 def _store_path(settings: Settings) -> Path:
     safe = _SAFE_SYMBOL_RE.sub("_", settings.symbol or "UNKNOWN")
+    return settings.cache_dir / f"cn_futures_{safe}_5m_local.json"
+
+
+def _legacy_store_path(settings: Settings) -> Path:
+    """v0.11.0 Sina-only store; migrated on first successful refresh."""
+    safe = _SAFE_SYMBOL_RE.sub("_", settings.symbol or "UNKNOWN")
     return settings.cache_dir / f"sina_futures_{safe}_5m_local.json"
 
 
 # ---------------------------------------------------------------------------
-# Parsing
+# Eastmoney primary: 5m kline
+# ---------------------------------------------------------------------------
+def parse_eastmoney_klines(payload: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Validate Eastmoney futures 5m klines and return Beijing-time rows."""
+    if not isinstance(payload, dict):
+        raise DataFetchError("东方财富期货返回内容不是 JSON 对象", "DATA_INVALID_RESPONSE")
+    rc = payload.get("rc")
+    data = payload.get("data")
+    if rc not in (0, "0", None):
+        raise DataFetchError(f"东方财富期货接口返回错误码 rc={rc}", "DATA_SOURCE_ERROR")
+    if not isinstance(data, dict) or not data.get("klines"):
+        raise DataFetchError("东方财富期货未返回 5 分钟 K 线（data/klines 为空）", "DATA_EMPTY")
+
+    by_time: dict[str, dict[str, Any]] = {}
+    skipped = 0
+    future_skipped = 0
+    duplicates = 0
+    now_utc = datetime.now(timezone.utc)
+    latest_allowed = _beijing_key(now_utc + timedelta(minutes=15))
+
+    for line in data["klines"]:
+        parts = str(line).split(",")
+        if len(parts) < 6:
+            skipped += 1
+            continue
+        key = parts[0].strip()[:16]
+        try:
+            datetime.strptime(key, "%Y-%m-%d %H:%M")
+        except ValueError:
+            skipped += 1
+            continue
+        if key > latest_allowed:
+            future_skipped += 1
+            continue
+        try:
+            open_ = float(parts[1])
+            close = float(parts[2])
+            high = float(parts[3])
+            low = float(parts[4])
+            volume = float(parts[5]) if parts[5] else 0.0
+        except (TypeError, ValueError):
+            skipped += 1
+            continue
+        if not all(math.isfinite(v) and v > 0 for v in (open_, high, low, close)):
+            skipped += 1
+            continue
+        eps = 1e-6
+        if low > min(open_, close) + eps or high < max(open_, close) - eps or low > high + eps:
+            skipped += 1
+            continue
+        if key in by_time:
+            duplicates += 1
+        by_time[key] = {
+            "time": key,
+            "open": round(open_, 2),
+            "high": round(high, 2),
+            "low": round(low, 2),
+            "close": round(close, 2),
+            "volume": round(volume, 2) if math.isfinite(volume) and volume >= 0 else 0.0,
+        }
+
+    rows = [by_time[k] for k in sorted(by_time)]
+    if not rows:
+        raise DataFetchError("东方财富期货 5 分钟 K 线字段解析失败", "DATA_PARSE_ERROR")
+    decimal = data.get("decimal")
+    stats = {
+        "received": len(data["klines"]),
+        "parsed": len(rows),
+        "skipped": skipped,
+        "future_skipped": future_skipped,
+        "duplicates": duplicates,
+        "code": data.get("code"),
+        "name": data.get("name"),
+        "decimal": decimal if isinstance(decimal, int) else 2,
+        "dktotal": data.get("dktotal"),
+        "pre_k_price": data.get("preKPrice"),
+    }
+    return rows, stats
+
+
+def _fetch_eastmoney_rows(
+    settings: Settings,
+    *,
+    start_utc: datetime | None = None,
+    end_utc: datetime | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    secid = (getattr(settings, "eastmoney_secid", "") or "").strip()
+    if not secid:
+        raise DataFetchError(
+            f"{settings.symbol} 未配置东方财富期货代码（将使用新浪期货备用源）",
+            "DATA_SOURCE_SKIPPED",
+        )
+    params: dict[str, str] = {
+        "secid": secid,
+        "ut": EASTMONEY_KLINE_UT,
+        "klt": "5",
+        "fqt": "1",
+        "fields1": EASTMONEY_KLINE_FIELDS1,
+        "fields2": EASTMONEY_KLINE_FIELDS2,
+    }
+    if start_utc is not None and end_utc is not None:
+        beg = (start_utc.astimezone(BEIJING_TZ).date() - timedelta(days=1)).strftime("%Y%m%d")
+        end = (end_utc.astimezone(BEIJING_TZ).date() + timedelta(days=1)).strftime("%Y%m%d")
+        params.update({"beg": beg, "end": end, "lmt": str(EASTMONEY_RANGE_LMT)})
+    else:
+        params.update({"beg": "0", "end": "20500101", "lmt": str(EASTMONEY_FUTURES_LMT)})
+    payload = _https_get_json(EASTMONEY_HOST, EASTMONEY_KLINE_PATH, params, timeout=15.0)
+    rows, stats = parse_eastmoney_klines(payload)
+    stats["fetch_mode"] = "eastmoney_futures_kline_5m"
+    return rows, stats
+
+
+# ---------------------------------------------------------------------------
+# Sina fallback: JSONP rolling window
 # ---------------------------------------------------------------------------
 def parse_sina_jsonp(text: str) -> list[Any]:
     """Extract the JSON array from Sina's JSONP wrapper."""
@@ -157,6 +294,22 @@ def normalize_sina_rows(
     return rows, stats
 
 
+def _fetch_sina_rows(symbol: str) -> list[Any]:
+    try:
+        resp = httpx.get(
+            SINA_FEW_MIN_URL,
+            params={"symbol": symbol, "type": "5"},
+            headers=HEADERS,
+            timeout=12.0,
+            trust_env=False,
+        )
+    except httpx.HTTPError as exc:
+        raise DataFetchError(f"新浪期货接口网络请求失败：{exc}", "DATA_SOURCE_ERROR") from exc
+    if resp.status_code >= 400:
+        raise DataFetchError(f"新浪期货接口返回 HTTP {resp.status_code}", "DATA_SOURCE_ERROR")
+    return parse_sina_jsonp(resp.text)
+
+
 # ---------------------------------------------------------------------------
 # Local store
 # ---------------------------------------------------------------------------
@@ -236,21 +389,6 @@ def slice_rows_for_range(
 # ---------------------------------------------------------------------------
 # Fetch
 # ---------------------------------------------------------------------------
-def _fetch_sina_rows(symbol: str) -> list[Any]:
-    try:
-        resp = httpx.get(
-            SINA_FEW_MIN_URL,
-            params={"symbol": symbol, "type": "5"},
-            headers=HEADERS,
-            timeout=12.0,
-        )
-    except httpx.HTTPError as exc:
-        raise DataFetchError(f"新浪期货接口网络请求失败：{exc}", "DATA_SOURCE_ERROR") from exc
-    if resp.status_code >= 400:
-        raise DataFetchError(f"新浪期货接口返回 HTTP {resp.status_code}", "DATA_SOURCE_ERROR")
-    return parse_sina_jsonp(resp.text)
-
-
 def fetch_cn_futures_klines(
     settings: Settings,
     force_refresh: bool = False,
@@ -258,54 +396,81 @@ def fetch_cn_futures_klines(
     end_utc: datetime | None = None,
     now: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Fetch Chinese futures 5m rows, merging into the per-symbol local store."""
+    """Fetch Chinese futures 5m rows: Eastmoney → Sina fallback → local store."""
     now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     label = f"{settings.symbol}（{settings.exchange}）" if settings.exchange else settings.symbol
     sina_symbol = settings.sina_symbol or settings.symbol
+    eastmoney_secid = (getattr(settings, "eastmoney_secid", "") or "").strip()
     path = _store_path(settings)
+    legacy_path = _legacy_store_path(settings)
     store = _load_store(path)
+    migrated = False
+    if store is None:
+        legacy = _load_store(legacy_path)
+        if legacy is not None:
+            store = legacy
+            migrated = True
     old_rows: list[dict[str, Any]] = list(store.get("rows") or []) if store else []
     old_updated_at = store.get("updated_at") if store else None
+
     errors: list[str] = []
     stats: dict[str, Any] = {}
     fetched_rows: list[dict[str, Any]] | None = None
+    source: str | None = None
+    fetch_mode = "local_cache"
+    primary_error: str | None = None
+
+    # 1) Primary: Eastmoney futures 5m kline (direct-IPv4 helper).
+    try:
+        em_rows, em_stats = _fetch_eastmoney_rows(settings, start_utc=start_utc, end_utc=end_utc)
+        if not em_rows:
+            raise DataFetchError("东方财富期货未返回有效的 5 分钟 K 线", "DATA_EMPTY")
+        fetched_rows, stats = em_rows, em_stats
+        source, fetch_mode = "eastmoney_futures", "eastmoney_futures_kline_5m"
+    except DataFetchError as exc:
+        primary_error = f"{exc.code}: {str(exc.message)[:220]}"
+        errors.append(f"东方财富期货：{primary_error}")
+
+    # 2) Fallback: Sina futures rolling 5m window.
+    if fetched_rows is None:
+        try:
+            items = _fetch_sina_rows(sina_symbol)
+            sina_rows, sina_stats = normalize_sina_rows(
+                items, now=now_utc, interval_minutes=settings.interval_minutes
+            )
+            if not sina_rows:
+                raise DataFetchError(f"新浪期货 {sina_symbol} 未返回有效的 5 分钟 K 线", "DATA_EMPTY")
+            fetched_rows, stats = sina_rows, sina_stats
+            source, fetch_mode = "sina_futures", "sina_futures_5m"
+        except DataFetchError as exc:
+            errors.append(f"新浪期货备用源：{exc.code}: {str(exc.message)[:200]}")
+
     from_cache = False
     cache_reason: str | None = None
-    sync_mode = "sina_full"
-
-    try:
-        items = _fetch_sina_rows(sina_symbol)
-        fetched_rows, stats = normalize_sina_rows(
-            items, now=now_utc, interval_minutes=settings.interval_minutes
-        )
-        if not fetched_rows:
-            raise DataFetchError(f"新浪期货 {sina_symbol} 未返回有效的 5 分钟 K 线", "DATA_EMPTY")
-    except DataFetchError as exc:
-        errors.append(f"{exc.code}: {str(exc.message)[:200]}")
-        fetched_rows = None
-
+    added = 0
+    updated = 0
     if fetched_rows is None:
         if not old_rows:
-            reason = errors[0] if errors else "未知错误"
+            detail = "；".join(errors) if errors else "未知错误"
             raise DataFetchError(
-                f"无法抓取 {label} 5 分钟 K 线：新浪期货接口不可用（{reason}）",
+                f"无法抓取 {label} 5 分钟 K 线：东方财富期货不可用，新浪期货备用源与本地缓存均不可用（{detail}）",
                 "DATA_FETCH_FAILED",
             )
         rows = old_rows
         from_cache = True
         cache_reason = "network_error"
         sync_mode = "local_only"
+        source = str(store.get("source") or "eastmoney_futures") if store else "eastmoney_futures"
         updated_at = str(old_updated_at or _now_iso(now_utc))
-        added = 0
-        updated = 0
     else:
         rows, added, updated = merge_rows(old_rows, fetched_rows)
         updated_at = _now_iso(now_utc)
-        sync_mode = "sina_full"
+        sync_mode = "eastmoney_full" if source == "eastmoney_futures" else "sina_full"
         store_payload = {
             "symbol": settings.symbol,
+            "source": source,
+            "eastmoney_secid": eastmoney_secid,
             "sina_symbol": sina_symbol,
-            "source": "sina_futures",
             "updated_at": updated_at,
             "rows": rows,
             "meta": {
@@ -315,18 +480,29 @@ def fetch_cn_futures_klines(
             },
         }
         _save_store(path, store_payload)
+        if migrated and legacy_path.exists():
+            try:
+                legacy_path.unlink()
+            except OSError:
+                pass
 
     in_range: list[dict[str, Any]] | None = None
     if start_utc is not None and end_utc is not None:
         rows_out, in_range = slice_rows_for_range(rows, start_utc, end_utc, label)
-        sync_mode = "range_cache" if from_cache else "range"
+        if from_cache:
+            sync_mode = "range_cache"
+        elif source == "eastmoney_futures":
+            sync_mode = "eastmoney_range"
+        else:
+            sync_mode = "sina_range"
     else:
         rows_out = rows
 
     meta: dict[str, Any] = {
-        "source": "sina_futures",
-        "provider": "sina_futures",
+        "source": source,
+        "provider": source,
         "symbol": settings.symbol,
+        "eastmoney_secid": eastmoney_secid,
         "sina_symbol": sina_symbol,
         "exchange": settings.exchange,
         "from_cache": from_cache,
@@ -334,7 +510,7 @@ def fetch_cn_futures_klines(
         "cache_reason": cache_reason,
         "errors": errors,
         "meta": {
-            "fetch_mode": "sina_futures_5m",
+            "fetch_mode": fetch_mode,
             "sync_mode": sync_mode,
             "bars_total": len(rows),
             "bars_added": added,
@@ -345,6 +521,10 @@ def fetch_cn_futures_klines(
             "available_last": rows[-1]["time"] if rows else None,
             "future_skipped": stats.get("future_skipped", 0),
             "skipped_bars": stats.get("skipped", 0),
+            "primary_source": "eastmoney_futures",
+            "fallback_used": bool(source == "sina_futures" and not from_cache),
+            "primary_error": primary_error,
+            "store_migrated": migrated,
         },
     }
     if start_utc is not None and end_utc is not None and in_range is not None:

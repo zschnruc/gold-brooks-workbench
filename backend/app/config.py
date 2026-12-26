@@ -113,6 +113,9 @@ def _apply_instrument(base: Settings, instrument: Instrument) -> Settings:
         sina_symbol=instrument.sina_symbol,
         price_decimals=instrument.price_decimals,
         tick_size=instrument.tick_size,
+        eastmoney_secid=(
+            instrument.eastmoney_secid if instrument.market == "cn_futures" else base.eastmoney_secid
+        ),
     )
 
 

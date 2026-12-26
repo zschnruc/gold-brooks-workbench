@@ -31,12 +31,13 @@ class Instrument:
     market: str            # "xauusd" | "cn_futures"
     market_label: str
     exchange: str
-    provider: str          # "tradingvue" | "sina_futures"
+    provider: str          # "tradingvue" | "eastmoney_futures"
     provider_label: str
     session_mode: str      # "gold" | "cn_futures"
     price_decimals: int
     tick_size: float
     sina_symbol: str = ""
+    eastmoney_secid: str = ""
     custom: bool = False
 
     def to_public(self) -> dict[str, Any]:
@@ -58,19 +59,105 @@ def _gold() -> Instrument:
     )
 
 
-def _cn(symbol: str, name: str, exchange: str, tick_size: float, *, custom: bool = False, provider_label: str = "新浪期货") -> Instrument:
+# Product prefix -> (Eastmoney market id, exchange label, tick size, code style).
+# Eastmoney markets: 113 上期所 SHFE, 142 上期能源 INE, 114 大商所 DCE,
+# 115 郑商所 CZCE (3-digit month codes, uppercase), 220 中金所 CFFEX (uppercase).
+_FUTURES_PRODUCTS: dict[str, tuple[int, str, float, str]] = {
+    # 上期所 SHFE
+    "AU": (113, "上期所", 0.02, "lower"),
+    "AG": (113, "上期所", 1.0, "lower"),
+    "CU": (113, "上期所", 10.0, "lower"),
+    "RB": (113, "上期所", 1.0, "lower"),
+    "HC": (113, "上期所", 1.0, "lower"),
+    "BU": (113, "上期所", 1.0, "lower"),
+    "FU": (113, "上期所", 1.0, "lower"),
+    "RU": (113, "上期所", 5.0, "lower"),
+    "SS": (113, "上期所", 5.0, "lower"),
+    "AO": (113, "上期所", 1.0, "lower"),
+    # 上期能源 INE
+    "SC": (142, "上期能源", 0.1, "lower"),
+    "LU": (142, "上期能源", 1.0, "lower"),
+    "NR": (142, "上期能源", 5.0, "lower"),
+    "BC": (142, "上期能源", 10.0, "lower"),
+    "EC": (142, "上期能源", 0.1, "lower"),
+    # 大商所 DCE
+    "I": (114, "大商所", 0.5, "lower"),
+    "JM": (114, "大商所", 0.5, "lower"),
+    "J": (114, "大商所", 0.5, "lower"),
+    "M": (114, "大商所", 1.0, "lower"),
+    "Y": (114, "大商所", 2.0, "lower"),
+    "P": (114, "大商所", 2.0, "lower"),
+    "L": (114, "大商所", 1.0, "lower"),
+    "V": (114, "大商所", 1.0, "lower"),
+    "PP": (114, "大商所", 1.0, "lower"),
+    "EG": (114, "大商所", 1.0, "lower"),
+    "EB": (114, "大商所", 1.0, "lower"),
+    "PG": (114, "大商所", 1.0, "lower"),
+    # 郑商所 CZCE
+    "SA": (115, "郑商所", 1.0, "czce"),
+    "TA": (115, "郑商所", 2.0, "czce"),
+    "MA": (115, "郑商所", 1.0, "czce"),
+    "FG": (115, "郑商所", 1.0, "czce"),
+    "RM": (115, "郑商所", 1.0, "czce"),
+    "CF": (115, "郑商所", 5.0, "czce"),
+    "SR": (115, "郑商所", 1.0, "czce"),
+    # 中金所 CFFEX（股指期货，无夜盘）
+    "IF": (220, "中金所", 0.2, "upper"),
+    "IH": (220, "中金所", 0.2, "upper"),
+    "IC": (220, "中金所", 0.2, "upper"),
+    "IM": (220, "中金所", 0.2, "upper"),
+}
+
+_PRODUCT_SYMBOL_RE = re.compile(r"^([A-Z]{1,2})(\d+)$")
+
+
+def futures_eastmoney_secid(symbol: str) -> str:
+    """Map a catalog / custom futures code to Eastmoney's ``<market>.<code>``.
+
+    ``RB0`` -> ``113.rbm`` (main continuous), ``RB2705`` -> ``113.rb2705``,
+    ``SA2705`` -> ``115.SA705`` (CZCE drops the leading year digit),
+    ``IF2703`` -> ``220.IF2703``.  Unknown product prefixes return ``""`` so the
+    provider can fall back to Sina for hand-typed exotic codes.
+    """
+    m = _PRODUCT_SYMBOL_RE.fullmatch(symbol.strip().upper())
+    if not m:
+        return ""
+    product, digits = m.group(1), m.group(2)
+    info = _FUTURES_PRODUCTS.get(product)
+    if info is None:
+        return ""
+    market, _exchange, _tick, style = info
+    if digits == "0":
+        code = product.lower() + "m" if style == "lower" else product.upper() + "M"
+    elif style == "czce":
+        if len(digits) == 4:
+            digits = digits[1:]
+        if len(digits) != 3:
+            return ""
+        code = product.upper() + digits
+    elif style in ("lower", "upper"):
+        if len(digits) != 4:
+            return ""
+        code = (product.lower() if style == "lower" else product.upper()) + digits
+    else:
+        return ""
+    return f"{market}.{code}"
+
+
+def _cn(symbol: str, name: str, exchange: str, tick_size: float, *, custom: bool = False) -> Instrument:
     return Instrument(
         symbol=symbol,
         name=name,
         market="cn_futures",
         market_label="中国期货",
         exchange=exchange,
-        provider="sina_futures",
-        provider_label=provider_label,
+        provider="eastmoney_futures",
+        provider_label="东方财富期货",
         session_mode="cn_futures",
         price_decimals=2,
         tick_size=tick_size,
         sina_symbol=symbol,
+        eastmoney_secid=futures_eastmoney_secid(symbol),
         custom=custom,
     )
 
@@ -139,8 +226,12 @@ def resolve_instrument(symbol: str | None) -> Instrument:
     if hit is not None:
         return hit
     if _CUSTOM_FUTURES_RE.fullmatch(sym):
-        # Custom futures contract code, e.g. RB2605 (specific month) or ZN0.
-        return _cn(sym, f"{sym} 中国期货", "自定义合约", 1.0 if not sym.startswith(("AU", "AG", "SC", "IF", "IH", "IC", "IM")) else 0.2, custom=True)
+        # Custom futures contract code, e.g. RB2705 (specific month) or ZN0.
+        m = _PRODUCT_SYMBOL_RE.fullmatch(sym)
+        info = _FUTURES_PRODUCTS.get(m.group(1)) if m else None
+        exchange = info[1] if info else "自定义合约"
+        tick_size = info[2] if info else 1.0
+        return _cn(sym, f"{sym} 中国期货", exchange, tick_size, custom=True)
     raise UnknownInstrumentError(sym)
 
 
