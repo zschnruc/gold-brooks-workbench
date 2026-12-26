@@ -649,11 +649,29 @@ function App() {
     setReplayIndex(0);
   }, []);
 
-  const openTradeModal = useCallback((direction: TradeDirection) => {
-    setReplayPlaying(false);
-    setTradeModalDir(direction);
-    setTradeModalOpen(true);
-  }, []);
+  const openTradeModal = useCallback(
+    (direction: TradeDirection) => {
+      // Buttons are visible even outside replay: entering replay automatically
+      // makes the order replayable (step forward to see stop/target fills).
+      if (!replayActive) {
+        if (clickedBar && sessionBars.some((b) => b.ts === clickedBar.ts)) {
+          setReplayIndex(sessionBars.findIndex((b) => b.ts === clickedBar.ts));
+        } else {
+          clearUrlBarParam();
+          setReplayIndex(0);
+        }
+        setReplayActive(true);
+        setReplayPlaying(false);
+        setSelectedId(null);
+        showToast({ type: "info", message: "已开启逐根回放，下单后继续推进 K 线即可自动结算止损/止盈" });
+      } else {
+        setReplayPlaying(false);
+      }
+      setTradeModalDir(direction);
+      setTradeModalOpen(true);
+    },
+    [replayActive, clickedBar, sessionBars, showToast]
+  );
 
   const placeTrade = useCallback(
     (payload: NewTradePayload) => {

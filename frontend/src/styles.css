@@ -2664,6 +2664,17 @@ code {
   gap: 4px;
   flex: none;
 }
+.replay-idle-divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--line-strong);
+}
+.replay-bar.replay-idle .replay-trade-btn {
+  padding: 5px 11px;
+  font-size: 11px;
+}
 .replay-trade-btn {
   padding: 4px 9px;
   border-radius: 7px;

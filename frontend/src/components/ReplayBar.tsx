@@ -67,8 +67,29 @@ export default function ReplayBar({
             <PlayIcon size={12} /> 从 {fmtShort(clickedBar.ts)} 回放
           </button>
         )}
+        <span className="replay-idle-divider" />
+        <div className="replay-trade-actions" role="group" aria-label="模拟开仓">
+          <button
+            type="button"
+            className="replay-trade-btn long"
+            onClick={() => onOpenTrade("long")}
+            disabled={total === 0}
+            title="模拟做多：自动开启逐根回放（优先从选中的 K 线），并设定止损与止盈"
+          >
+            做多
+          </button>
+          <button
+            type="button"
+            className="replay-trade-btn short"
+            onClick={() => onOpenTrade("short")}
+            disabled={total === 0}
+            title="模拟做空：自动开启逐根回放（优先从选中的 K 线），并设定止损与止盈"
+          >
+            做空
+          </button>
+        </div>
         <span className="replay-idle-hint">
-          点击图表任意 K 线可从该根开始逐根回放（保留此前所有 K 线），回放中可模拟做多/做空并设置止损止盈 · ← / → 单步，空格播放/暂停
+          点击图表任意 K 线可从该根开始逐根回放；点「做多 / 做空」自动进入回放并模拟开仓、设止损止盈 · ← / → 单步，空格播放/暂停
         </span>
       </div>
     );

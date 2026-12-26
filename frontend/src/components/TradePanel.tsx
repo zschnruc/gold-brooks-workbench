@@ -95,19 +95,18 @@ export default function TradePanel({
           </div>
           <h4>在回放中练习多空交易</h4>
           <p>
-            开启「逐根回放」后，点击回放栏的<strong>做多 / 做空</strong>，设定止损与止盈价；
+            点击回放栏或下方的<strong>做多 / 做空</strong>，设定止损与止盈价；
             推进 K 线时按最高/最低价自动结算，并统计胜率、盈亏比与 R 倍数。
+            {!replayActive && " 当前未开启回放，下单时会自动进入逐根回放。"}
           </p>
-          {replayActive && (
-            <div className="trade-empty-actions">
-              <button className="btn btn-bull btn-sm" onClick={() => onOpenTrade("long")}>
-                模拟做多
-              </button>
-              <button className="btn btn-bear btn-sm" onClick={() => onOpenTrade("short")}>
-                模拟做空
-              </button>
-            </div>
-          )}
+          <div className="trade-empty-actions">
+            <button className="btn btn-bull btn-sm" onClick={() => onOpenTrade("long")}>
+              模拟做多
+            </button>
+            <button className="btn btn-bear btn-sm" onClick={() => onOpenTrade("short")}>
+              模拟做空
+            </button>
+          </div>
         </div>
       ) : (
         <>

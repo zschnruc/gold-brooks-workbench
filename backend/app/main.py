@@ -245,7 +245,8 @@ def spa_fallback(full_path: str) -> Response:
         return FileResponse(candidate)
     index = dist / "index.html"
     if index.exists():
-        return FileResponse(index)
+        # Never let a stale cached index.html hide a newly built frontend.
+        return FileResponse(index, headers={"Cache-Control": "no-cache, must-revalidate"})
     return JSONResponse(
         status_code=503,
         content={
