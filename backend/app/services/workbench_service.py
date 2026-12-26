@@ -517,13 +517,17 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
         conn.close()
 
 
+_CN_FUTURES_SOURCE_LABELS = {
+    "tradingvue_futures": "TradingVue 期货",
+    "eastmoney_futures": "东方财富期货",
+    "sina_futures": "新浪期货",
+}
+
+
 def _provider_label_for(settings: Settings, source: str | None) -> str:
     """Show the provider that actually served the latest futures fetch."""
     if getattr(settings, "market", "xauusd") == "cn_futures":
-        if source == "sina_futures":
-            return "新浪期货"
-        if source == "eastmoney_futures":
-            return "东方财富期货"
+        return _CN_FUTURES_SOURCE_LABELS.get(source or "", settings.provider_label)
     return settings.provider_label
 
 
@@ -546,6 +550,9 @@ def _public_config(settings: Settings) -> dict[str, Any]:
             "exchange": settings.exchange,
             "provider": settings.provider,
             "provider_label": settings.provider_label,
+            "tradingvue_exchange": settings.tradingvue_exchange,
+            "tradingvue_symbol": settings.tradingvue_symbol,
+            "eastmoney_secid": settings.eastmoney_secid,
             "session_mode": settings.session_mode,
             "price_decimals": settings.price_decimals,
             "tick_size": settings.tick_size,

@@ -1,26 +1,38 @@
-"""Chinese futures 5-minute K-line provider (Eastmoney primary, Sina fallback).
+"""Chinese futures 5-minute K-line provider.
 
-Primary — Eastmoney futures 5m kline
-    ``GET https://push2his.eastmoney.com/api/qt/stock/kline/get`` with
-    ``secid=<market>.<code>`` (e.g. ``113.rbm`` for 螺纹钢主连, ``113.rb2705``
-    for a specific month, ``115.SA705`` for 郑商所, ``220.IFM`` for 中金所),
-    ``klt=5&fqt=1``.  Rows are end-labelled Beijing wall-clock 5-minute bars
-    ``time,open,close,high,low,volume,...``; a full pull returns the latest
-    ~4000 bars (about 2–3 months) and ``beg``/``end`` (YYYYMMDD) can be used
-    for explicit date ranges.  Requests go through the direct-IPv4 helper in
-    :mod:`app.providers.eastmoney` because Eastmoney's edge aggressively
-    rate-limits ordinary HTTP clients.  When Eastmoney is rate-limited it
-    returns an empty response for a few minutes, so the provider falls back.
+Primary candidates
+    * **TradingVue futures** (``shfe`` / ``dce`` / ``zce``, 70 catalog products)
+      ``GET https://mkt.tradingvue.com/v1/{exchange}/other/spechisperiodkline``
+      with ``code`` = ``{product}666`` for 主连 (e.g. ``rb666``, ``m666``,
+      ``SA666``) or the contract code for specific months (``rb2705``,
+      ``m2705``, ``SA2705``), ``period=5&type=min``.  Tokens are Beijing
+      wall-clock ``YYYYMMDDHHMMSS``, end-labelled bars (``open,high,low,close``
+      order, plus ``tradeDay``).  A full pull returns the latest
+      ``TRADINGVUE_FUTURES_FULL_BARS`` bars; ``begin``/``end`` tokens (strict
+      bounds) pull explicit historical windows.
+    * **Eastmoney futures** (all 79 catalog products incl. INE / CFFEX)
+      ``GET https://push2his.eastmoney.com/api/qt/stock/kline/get`` with
+      ``secid=<market>.<code>`` (e.g. ``113.rbm`` for 螺纹钢主连, ``113.rb2705``
+      for a specific month, ``115.SA705`` for 郑商所, ``220.IFM`` for 中金所),
+      ``klt=5&fqt=1``.  Rows are end-labelled Beijing wall-clock bars
+      ``time,open,close,high,low,volume,...``; a full pull returns the latest
+      ~4000 bars and ``beg``/``end`` (YYYYMMDD) can be used for date ranges.
+      Requests go through the direct-IPv4 helper in
+      :mod:`app.providers.eastmoney` because Eastmoney's edge aggressively
+      rate-limits ordinary HTTP clients, so this source is rate-limited now and
+      then.
 
 Fallback — Sina futures 5m
     ``InnerFuturesNewService.getFewMinLine?symbol=AU0&type=5`` (JSONP).  It
     returns about 1023 rolling 5-minute bars and occasionally appends a
     future-dated placeholder bar (next trading day 00:00), which is filtered.
 
-Each symbol keeps one local JSON store (``cn_futures_{SYMBOL}_5m_local.json``).
-Every refresh merges the incoming bars into that store (``bars_added`` /
-``bars_updated``) so history keeps accumulating across sources and refreshes,
-and a failed refresh can still serve the accumulated local bars.
+Chain: TradingVue futures (when configured for the symbol) → Eastmoney futures
+→ Sina futures → per-symbol local store.  Each symbol keeps one local JSON
+store (``cn_futures_{SYMBOL}_5m_local.json``); every refresh merges the incoming
+bars into that store (``bars_added`` / ``bars_updated``) so history keeps
+accumulating across sources and refreshes, and a failed refresh can still serve
+the accumulated local bars.
 """
 from __future__ import annotations
 
@@ -36,6 +48,12 @@ import httpx
 
 from ..config import Settings
 from .eastmoney import DataFetchError, _https_get_json
+
+TRADINGVUE_HOST = "mkt.tradingvue.com"
+TRADINGVUE_KLINE_PATH = "/v1/{exchange}/other/spechisperiodkline"
+TRADINGVUE_SELECT = "date,open,high,low,close,volume,tradeDay"
+TRADINGVUE_FUTURES_FULL_BARS = 4000
+TRADINGVUE_RANGE_BUFFER = timedelta(minutes=15)
 
 EASTMONEY_HOST = "push2his.eastmoney.com"
 EASTMONEY_KLINE_PATH = "/api/qt/stock/kline/get"
@@ -59,6 +77,16 @@ HEADERS = {
     ),
     "Referer": "https://finance.sina.com.cn/",
     "Accept": "*/*",
+}
+
+TRADINGVUE_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+    ),
+    "Referer": "https://www.tradingvue.com/",
+    "Origin": "https://www.tradingvue.com",
+    "Accept": "application/json, text/plain, */*",
 }
 
 _SAFE_SYMBOL_RE = re.compile(r"[^A-Za-z0-9_]")
@@ -85,7 +113,160 @@ def _legacy_store_path(settings: Settings) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Eastmoney primary: 5m kline
+# TradingVue futures: 5m kline (shfe / dce / zce)
+# ---------------------------------------------------------------------------
+def parse_tradingvue_klines(
+    payload: Any, *, now: datetime | None = None
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Validate TradingVue futures 5m klines and return Beijing-time rows."""
+    if not isinstance(payload, dict):
+        raise DataFetchError("TradingVue 期货返回内容不是 JSON 对象", "DATA_INVALID_RESPONSE")
+    code = payload.get("code")
+    if code not in (200, "200", 0, "0", None):
+        raise DataFetchError(
+            f"TradingVue 期货接口返回错误 code={code}：{str(payload.get('message') or '')[:120]}",
+            "DATA_SOURCE_ERROR",
+        )
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise DataFetchError("TradingVue 期货返回缺少 data", "DATA_INVALID_RESPONSE")
+    kline = data.get("kline")
+    if not isinstance(kline, list) or not kline:
+        raise DataFetchError("TradingVue 期货未返回 5 分钟 K 线（data.kline 为空）", "DATA_EMPTY")
+
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    latest_allowed = _beijing_key(now_utc + timedelta(minutes=15))
+    by_time: dict[str, dict[str, Any]] = {}
+    skipped = 0
+    future_skipped = 0
+    duplicates = 0
+
+    for item in kline:
+        if not isinstance(item, (list, tuple)) or len(item) < 6:
+            skipped += 1
+            continue
+        raw_ts = str(item[0]).strip()
+        parsed: datetime | None = None
+        for fmt, size in (("%Y%m%d%H%M%S", 14), ("%Y%m%d%H%M", 12)):
+            if len(raw_ts) < size:
+                continue
+            try:
+                parsed = datetime.strptime(raw_ts[:size], fmt)
+                break
+            except ValueError:
+                continue
+        if parsed is None:
+            skipped += 1
+            continue
+        key = parsed.strftime("%Y-%m-%d %H:%M")
+        if key > latest_allowed:
+            future_skipped += 1
+            continue
+        try:
+            # TradingVue order: date, open, high, low, close, volume, tradeDay
+            open_ = float(item[1])
+            high = float(item[2])
+            low = float(item[3])
+            close = float(item[4])
+            volume = float(item[5] or 0.0)
+        except (TypeError, ValueError):
+            skipped += 1
+            continue
+        if not all(math.isfinite(v) and v > 0 for v in (open_, high, low, close)):
+            skipped += 1
+            continue
+        eps = 1e-6
+        if low > min(open_, close) + eps or high < max(open_, close) - eps or low > high + eps:
+            skipped += 1
+            continue
+        if key in by_time:
+            duplicates += 1
+        by_time[key] = {
+            "time": key,
+            "open": round(open_, 2),
+            "high": round(high, 2),
+            "low": round(low, 2),
+            "close": round(close, 2),
+            "volume": round(volume, 2) if math.isfinite(volume) and volume >= 0 else 0.0,
+        }
+
+    rows = [by_time[k] for k in sorted(by_time)]
+    if not rows:
+        raise DataFetchError("TradingVue 期货 5 分钟 K 线字段解析失败", "DATA_PARSE_ERROR")
+    stats = {
+        "received": len(kline),
+        "parsed": len(rows),
+        "skipped": skipped,
+        "future_skipped": future_skipped,
+        "duplicates": duplicates,
+        "code": data.get("code"),
+        "total": data.get("total"),
+        "decimal": 2,
+        "fetch_mode": "tradingvue_futures_5m",
+    }
+    return rows, stats
+
+
+def _tv_wall_token(dt_utc: datetime) -> str:
+    return dt_utc.astimezone(BEIJING_TZ).strftime("%Y%m%d%H%M%S")
+
+
+def _tradingvue_get_json(url: str, params: dict[str, Any], timeout: float = 15.0) -> Any:
+    try:
+        with httpx.Client(timeout=timeout, headers=TRADINGVUE_HEADERS, follow_redirects=True) as client:
+            resp = client.get(url, params=params)
+    except httpx.HTTPError as exc:
+        raise DataFetchError(
+            f"TradingVue 期货接口网络请求失败：{type(exc).__name__}: {str(exc)[:120]}",
+            "DATA_SOURCE_ERROR",
+        ) from exc
+    if resp.status_code != 200:
+        raise DataFetchError(f"TradingVue 期货接口返回 HTTP {resp.status_code}", "DATA_SOURCE_ERROR")
+    try:
+        return resp.json()
+    except ValueError as exc:
+        raise DataFetchError("TradingVue 期货返回内容不是合法 JSON", "DATA_INVALID_RESPONSE") from exc
+
+
+def _fetch_tradingvue_rows(
+    settings: Settings,
+    *,
+    start_utc: datetime | None = None,
+    end_utc: datetime | None = None,
+    now: datetime | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Fetch 5m rows from TradingVue futures (shfe / dce / zce)."""
+    exchange = (getattr(settings, "tradingvue_exchange", "") or "").strip().lower()
+    tv_symbol = (getattr(settings, "tradingvue_symbol", "") or "").strip()
+    if not exchange or not tv_symbol:
+        raise DataFetchError(
+            f"{settings.symbol} 未配置 TradingVue 期货代码（将使用其他行情源）",
+            "DATA_SOURCE_SKIPPED",
+        )
+    params: dict[str, str] = {
+        "select": TRADINGVUE_SELECT,
+        "period": "5",
+        "code": tv_symbol,
+        "type": "min",
+        "exempt": "0",
+        "dtbeocflag": "open",
+    }
+    if start_utc is not None and end_utc is not None:
+        # TradingVue range tokens are strict bounds in Beijing wall time; pad a
+        # day of warm-up before and 15 minutes after so boundary bars are kept.
+        params["begin"] = _tv_wall_token(start_utc - RANGE_PRE_BUFFER - TRADINGVUE_RANGE_BUFFER)
+        params["end"] = _tv_wall_token(end_utc + TRADINGVUE_RANGE_BUFFER)
+    else:
+        params["begin"] = f"-{TRADINGVUE_FUTURES_FULL_BARS}"
+    url = f"https://{TRADINGVUE_HOST}" + TRADINGVUE_KLINE_PATH.format(exchange=exchange)
+    payload = _tradingvue_get_json(url, params)
+    rows, stats = parse_tradingvue_klines(payload, now=now)
+    stats["fetch_mode"] = "tradingvue_futures_5m"
+    return rows, stats
+
+
+# ---------------------------------------------------------------------------
+# Eastmoney futures: 5m kline
 # ---------------------------------------------------------------------------
 def parse_eastmoney_klines(payload: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Validate Eastmoney futures 5m klines and return Beijing-time rows."""
@@ -174,7 +355,7 @@ def _fetch_eastmoney_rows(
     secid = (getattr(settings, "eastmoney_secid", "") or "").strip()
     if not secid:
         raise DataFetchError(
-            f"{settings.symbol} 未配置东方财富期货代码（将使用新浪期货备用源）",
+            f"{settings.symbol} 未配置东方财富期货代码（将尝试新浪期货备用源）",
             "DATA_SOURCE_SKIPPED",
         )
     params: dict[str, str] = {
@@ -396,11 +577,25 @@ def fetch_cn_futures_klines(
     end_utc: datetime | None = None,
     now: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Fetch Chinese futures 5m rows: Eastmoney → Sina fallback → local store."""
+    """Fetch Chinese futures 5m rows.
+
+    Chain: TradingVue futures (if configured) → Eastmoney futures → Sina futures
+    → per-symbol local store.  The first source that returns bars wins; the
+    result is merged into the local store and sliced when a range was given.
+    """
     now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     label = f"{settings.symbol}（{settings.exchange}）" if settings.exchange else settings.symbol
     sina_symbol = settings.sina_symbol or settings.symbol
     eastmoney_secid = (getattr(settings, "eastmoney_secid", "") or "").strip()
+    tv_exchange = (getattr(settings, "tradingvue_exchange", "") or "").strip()
+    tv_symbol = (getattr(settings, "tradingvue_symbol", "") or "").strip()
+    if tv_exchange and tv_symbol:
+        primary_source = "tradingvue_futures"
+    elif eastmoney_secid:
+        primary_source = "eastmoney_futures"
+    else:
+        primary_source = "sina_futures"
+
     path = _store_path(settings)
     legacy_path = _legacy_store_path(settings)
     store = _load_store(path)
@@ -420,18 +615,37 @@ def fetch_cn_futures_klines(
     fetch_mode = "local_cache"
     primary_error: str | None = None
 
-    # 1) Primary: Eastmoney futures 5m kline (direct-IPv4 helper).
-    try:
-        em_rows, em_stats = _fetch_eastmoney_rows(settings, start_utc=start_utc, end_utc=end_utc)
-        if not em_rows:
-            raise DataFetchError("东方财富期货未返回有效的 5 分钟 K 线", "DATA_EMPTY")
-        fetched_rows, stats = em_rows, em_stats
-        source, fetch_mode = "eastmoney_futures", "eastmoney_futures_kline_5m"
-    except DataFetchError as exc:
-        primary_error = f"{exc.code}: {str(exc.message)[:220]}"
-        errors.append(f"东方财富期货：{primary_error}")
+    # 1) TradingVue futures (shfe / dce / zce, 70 catalog products).
+    if tv_exchange and tv_symbol:
+        try:
+            tv_rows, tv_stats = _fetch_tradingvue_rows(
+                settings, start_utc=start_utc, end_utc=end_utc, now=now_utc
+            )
+            if not tv_rows:
+                raise DataFetchError("TradingVue 期货未返回有效的 5 分钟 K 线", "DATA_EMPTY")
+            fetched_rows, stats = tv_rows, tv_stats
+            source, fetch_mode = "tradingvue_futures", "tradingvue_futures_5m"
+        except DataFetchError as exc:
+            message = f"{exc.code}: {str(exc.message)[:220]}"
+            if primary_source == "tradingvue_futures":
+                primary_error = message
+            errors.append(f"TradingVue 期货：{message}")
 
-    # 2) Fallback: Sina futures rolling 5m window.
+    # 2) Eastmoney futures (all catalog products incl. INE / CFFEX).
+    if fetched_rows is None:
+        try:
+            em_rows, em_stats = _fetch_eastmoney_rows(settings, start_utc=start_utc, end_utc=end_utc)
+            if not em_rows:
+                raise DataFetchError("东方财富期货未返回有效的 5 分钟 K 线", "DATA_EMPTY")
+            fetched_rows, stats = em_rows, em_stats
+            source, fetch_mode = "eastmoney_futures", "eastmoney_futures_kline_5m"
+        except DataFetchError as exc:
+            message = f"{exc.code}: {str(exc.message)[:220]}"
+            if primary_source == "eastmoney_futures":
+                primary_error = message
+            errors.append(f"东方财富期货：{message}")
+
+    # 3) Sina futures rolling 5m window.
     if fetched_rows is None:
         try:
             items = _fetch_sina_rows(sina_symbol)
@@ -443,7 +657,10 @@ def fetch_cn_futures_klines(
             fetched_rows, stats = sina_rows, sina_stats
             source, fetch_mode = "sina_futures", "sina_futures_5m"
         except DataFetchError as exc:
-            errors.append(f"新浪期货备用源：{exc.code}: {str(exc.message)[:200]}")
+            message = f"{exc.code}: {str(exc.message)[:220]}"
+            if primary_source == "sina_futures":
+                primary_error = message
+            errors.append(f"新浪期货：{message}")
 
     from_cache = False
     cache_reason: str | None = None
@@ -453,24 +670,31 @@ def fetch_cn_futures_klines(
         if not old_rows:
             detail = "；".join(errors) if errors else "未知错误"
             raise DataFetchError(
-                f"无法抓取 {label} 5 分钟 K 线：东方财富期货不可用，新浪期货备用源与本地缓存均不可用（{detail}）",
+                f"无法抓取 {label} 5 分钟 K 线：TradingVue 期货、东方财富期货与新浪期货均不可用，"
+                f"且本地没有可用缓存（{detail}）",
                 "DATA_FETCH_FAILED",
             )
         rows = old_rows
         from_cache = True
         cache_reason = "network_error"
         sync_mode = "local_only"
-        source = str(store.get("source") or "eastmoney_futures") if store else "eastmoney_futures"
+        source = str(store.get("source") or primary_source) if store else primary_source
         updated_at = str(old_updated_at or _now_iso(now_utc))
     else:
         rows, added, updated = merge_rows(old_rows, fetched_rows)
         updated_at = _now_iso(now_utc)
-        sync_mode = "eastmoney_full" if source == "eastmoney_futures" else "sina_full"
+        sync_mode = {
+            "tradingvue_futures": "tradingvue_full",
+            "eastmoney_futures": "eastmoney_full",
+            "sina_futures": "sina_full",
+        }[source or "sina_futures"]
         store_payload = {
             "symbol": settings.symbol,
             "source": source,
             "eastmoney_secid": eastmoney_secid,
             "sina_symbol": sina_symbol,
+            "tradingvue_exchange": tv_exchange,
+            "tradingvue_symbol": tv_symbol,
             "updated_at": updated_at,
             "rows": rows,
             "meta": {
@@ -491,10 +715,12 @@ def fetch_cn_futures_klines(
         rows_out, in_range = slice_rows_for_range(rows, start_utc, end_utc, label)
         if from_cache:
             sync_mode = "range_cache"
-        elif source == "eastmoney_futures":
-            sync_mode = "eastmoney_range"
         else:
-            sync_mode = "sina_range"
+            sync_mode = {
+                "tradingvue_futures": "tradingvue_range",
+                "eastmoney_futures": "eastmoney_range",
+                "sina_futures": "sina_range",
+            }[source or "sina_futures"]
     else:
         rows_out = rows
 
@@ -504,6 +730,8 @@ def fetch_cn_futures_klines(
         "symbol": settings.symbol,
         "eastmoney_secid": eastmoney_secid,
         "sina_symbol": sina_symbol,
+        "tradingvue_exchange": tv_exchange,
+        "tradingvue_symbol": tv_symbol,
         "exchange": settings.exchange,
         "from_cache": from_cache,
         "fetched_at": updated_at,
@@ -521,8 +749,9 @@ def fetch_cn_futures_klines(
             "available_last": rows[-1]["time"] if rows else None,
             "future_skipped": stats.get("future_skipped", 0),
             "skipped_bars": stats.get("skipped", 0),
-            "primary_source": "eastmoney_futures",
-            "fallback_used": bool(source == "sina_futures" and not from_cache),
+            "primary_source": primary_source,
+            "fallback_used": bool(not from_cache and source != primary_source),
+            "fallback_source": source if source != primary_source else None,
             "primary_error": primary_error,
             "store_migrated": migrated,
         },

@@ -153,13 +153,13 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
                 <div className="instrument-group-title">自定义合约</div>
                 <button type="button" className="instrument-item custom" onClick={() => pick(customCode)}>
                   <span className="instrument-item-code">{customCode}</span>
-                  <span className="instrument-item-name">自定义期货合约（东方财富期货）</span>
+                  <span className="instrument-item-name">自定义期货合约（自动匹配行情源）</span>
                 </button>
               </div>
             )}
           </div>
           <div className="instrument-pop-foot">
-            <span>期货数据源：东方财富期货 5 分钟（失败回退新浪，本地累积）</span>
+            <span>期货数据源：TradingVue 期货 / 东方财富期货 / 新浪期货（自动回退，本地累积）</span>
           </div>
         </div>
       )}

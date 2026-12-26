@@ -2,18 +2,18 @@
 
 | 字段 | 内容 |
 | --- | --- |
-| 文档版本 | v0.11.1 |
+| 文档版本 | v0.12.0 |
 | 日期 | 2026-12-26 |
 | 项目代号 | Gold Brooks Workbench |
 | 产品形态 | 本地 Web 应用（单人使用） |
-| 标的与周期 | XAUUSD 现货黄金 + 中国期货（38 个主连与自定义合约），5 分钟 K 线 |
-| 数据源 | 黄金：TradingVue（`X:GOLD`，5 分钟 K 线）为主；不可达时回退东方财富（`122.XAU`，含分时 `trends2` 聚合成 5 分钟），最后回退 CNBC 现货黄金（`XAU=`）。中国期货：东方财富期货 `push2his.eastmoney.com/api/qt/stock/kline/get`（`secid=<市场>.<代码>&klt=5&fqt=1`，约 4000 根）为主；频控/不可用时回退新浪期货 `InnerFuturesNewService.getFewMinLine`（`symbol=<代码>&type=5`，约 1023 根滚动窗口） |
+| 标的与周期 | XAUUSD 现货黄金 + 中国期货（79 个主连与自定义合约），5 分钟 K 线 |
+| 数据源 | 黄金：TradingVue（`X:GOLD`，5 分钟 K 线）为主；不可达时回退东方财富（`122.XAU`，含分时 `trends2` 聚合成 5 分钟），最后回退 CNBC 现货黄金（`XAU=`）。中国期货：TradingVue 期货 `mkt.tradingvue.com/v1/{shfe|dce|zce}/other/spechisperiodkline`（`code=<品种>666`，约 4000 根，覆盖上期所/大商所/郑商所 70 个品种）为主；上期能源/中金所 9 个品种或 TradingVue 不可用时回退东方财富期货 `push2his.eastmoney.com/api/qt/stock/kline/get`（`secid=<市场>.<代码>&klt=5&fqt=1`，约 4000 根），再回退新浪期货 `InnerFuturesNewService.getFewMinLine`（`symbol=<代码>&type=5`，约 1023 根滚动窗口） |
 | 分析核心 | 直接运行更新版 `pa_analyzer.py v2.0` 的 `AlBrooksPAAnalyzer`（因果无未来函数），经适配层接入工作台 |
 | 辅助能力 | 人工确认 / 驳回 / 修改 / 手动新增（**不接入大模型**）；TradingView 风格手动画线工具（按品种保存） |
 | 数据更新方式 | **手动刷新**；不自动轮询、不做实时推送 |
 | 交易日口径 | **北京时间自然日**（`Asia/Shanghai` 00:00–24:00） |
 | 版本管理 | Git 管理代码、文档与测试；行情、SQLite 不入库 |
-| 状态 | 实现基线（v0.11.1） |
+| 状态 | 实现基线（v0.12.0） |
 
 > 风险提示：本项目是图表学习与复盘工具，输出仅为规则分析结果与人工审核记录，不构成投资建议，不保证任何交易结果。
 
@@ -25,7 +25,7 @@
 
 标注来源为**确定性规则分析 + 人工审核**：图上的 H/L、楔形、EMA20、市场周期必须能由 `pa_analyzer.py` 的同一套逻辑复现。用户可以在图上确认、驳回、修改或手动新增标注，所有人工操作写入审计日志。**不使用大模型**，也不需要任何外部 API Key。
 
-**MVP 不做什么：** 不接实盘下单、不做实时行情推送或自动轮询、不接入大模型、不做多周期/其他市场扩展、不做移动端、不做多用户与云端部署、不承诺盈利（v0.11.0 起支持现货黄金 + 中国期货 5 分钟多品种，中国期货暂不含模拟交易）。
+**MVP 不做什么：** 不接实盘下单、不做实时行情推送或自动轮询、不接入大模型、不做多周期/其他市场扩展、不做移动端、不做多用户与云端部署、不承诺盈利（v0.12.0 起支持现货黄金 + 79 个中国期货主连 5 分钟多品种，中国期货暂不含模拟交易）。
 
 ---
 
@@ -81,10 +81,10 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 
 | 项目 | 决策 | 说明 |
 | --- | --- | --- |
-| 交易品种 | XAUUSD 现货黄金 | 东方财富“黄金/美元”，`secid=122.XAU` |
+| 交易品种 | XAUUSD 现货黄金 + 中国期货 79 个主连（v0.12.0） | 黄金 `XAUUSD`；中国期货：上期所 20、上期能源 5、大商所 23、郑商所 27、中金所 4，另有自定义月份合约 |
 | K 线周期 | 5 分钟 | `klt=5`；**不做实时更新**，手动刷新时以本地已保存的 K 线库为起点，只增量抓取缺失的最新 K 线 |
 | 数据刷新 | **手动刷新按钮** | 工作台顶部“刷新数据”与图表操作区“手动刷新”；无自动轮询、无实时推送 |
-| 数据源 | TradingVue `X:GOLD` 为主，东方财富 `122.XAU` 次之（含分时聚合兜底），CNBC 现货黄金 5 分钟为最后备用 | 主源为非官方公开图表接口，适配器 + 本地缓存 + 增量同步；TradingVue 无本地数据且不可达时回退东方财富，再回退 CNBC；界面与导出明示实际来源；不依赖成交量 |
+| 数据源 | 黄金：TradingVue `X:GOLD` 为主，东方财富 `122.XAU` 次之（含分时聚合兜底），CNBC 为最后备用；中国期货：TradingVue 期货主源 → 东方财富期货 → 新浪期货 → 本地累积库 | 主源为非官方公开图表接口，适配器 + 本地缓存 + 增量同步；TradingVue 无本地数据且不可达时回退东方财富，再回退 CNBC；期货按品种自动匹配并逐级回退；界面与导出明示实际来源；不依赖成交量 |
 | 分析逻辑 | `pa_analyzer.py` 的规则逻辑 | H/L 计数、K 线分类、摆动点、楔形、EMA20、市场周期 |
 | 产品形态 | 本地 Web 应用 | FastAPI + React + TypeScript + Lightweight Charts |
 | 标注来源 | 规则分析 + 人工审核 + 手动新增 | **不接入大模型**；保留手动新增（P0） |
@@ -118,13 +118,17 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
   - 请求头带浏览器 UA、`Referer: https://www.tradingvue.com/` 与 `Origin`；通过 `httpx` 访问。
   - **本地保存与增量同步**：统一本地库 `data/cache/tradingvue_X_GOLD_5m_local.json`；首次（或 `force_refresh=true`）全量拉取最近 `FULL_BARS=1500` 根并保存，同时把原始响应保存到 `data/cache/tradingvue_X_GOLD_5m_last_response.json`。后续刷新以本地最新 K 线时间为起点计算缺口 `missing`，请求 `begin=-max(6, min(missing+3, 288))` 根并做 `bars_added` / `bars_updated` 合并；最新 K 线未收盘（`cache_reason=up_to_date`）、无新数据（5 / 15 / 30 分钟退避）或失败退避期（60 / 180 / 300 / 600 / 900 秒）内不发请求；增量失败直接返回本地库（`sync_mode=local_only`、`cache_reason=network_error`），只有本地库为空且网络失败时才抛出错误交给下一数据源。`meta.fetch_mode=tradingvue_5m` / `local_cache`，`meta.sync_mode=full` / `incremental` / `local_only`。
   - **自定义时间范围（v0.10.0）**：支持同时指定 `begin` / `end`（交易所时区 `Europe/Athens` 墙钟 `YYYYMMDDHHMMSS`）回溯历史区间；实测 `begin=-N` 与 `end` 不能组合使用，故区间请求统一换算为起止墙钟。区间模式会额外向前多取 **1 天预热前缀**（请求窗口前后再各加 15 分钟）供 EMA20 等指标预热，合并进本地库（若本地库不存在则新建 `origin_mode="range_only"` 的库，跳过增量分支），但只把所选 UTC 起止区间内的 K 线交给展示与分析；`meta.sync_mode="range"`、`meta.range_bars` / `meta.warmup_bars`。区间请求失败时若本地库能切出非空区间则回退为 `sync_mode="range_cache"`；区间无数据抛 `DATA_EMPTY_RANGE`，其余失败抛 `DATA_RANGE_FETCH_FAILED`。
-- **中国期货 5 分钟接口（东方财富期货主源，v0.11.1）**：`GET https://push2his.eastmoney.com/api/qt/stock/kline/get`，参数 `secid=<市场>.<代码>`、`ut=fa5fd1943c7b386f172d6893dbfba10b`、`klt=5`、`fqt=1`、`fields1=f1,f2,f3,f4,f5,f6`、`fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61`。
-  - `secid` 由 `instruments.futures_eastmoney_secid(symbol)` 生成：上期所 `113`（小写+`m`/4 位数字，如 `113.rbm`、`113.rb2705`）、上期能源 `142`（`142.scm`）、大商所 `114`（`114.m2705`）、郑商所 `115`（大写+3 位月份，如 `115.SAM`、`115.SA705`，输入 4 位年份时去掉首位）、中金所 `220`（大写+`M`/4 位数字，如 `220.IFM`、`220.IF2703`）；不在产品映射中的自定义代码（如 `ZN0`）无 `eastmoney_secid`，主源抛 `DATA_SOURCE_SKIPPED` 后直接走新浪备用源。
+- **TradingVue 期货 5 分钟接口（主源，v0.12.0，覆盖上期所 / 大商所 / 郑商所 70 个品种）**：`GET https://mkt.tradingvue.com/v1/{exchange}/other/spechisperiodkline`，`exchange` ∈ `shfe` / `dce` / `zce`；参数 `select=date,open,high,low,close,volume,tradeDay`、`period=5`、`code=<代码>`、`type=min`、`exempt=0`、`dtbeocflag=open`；全量 `begin=-4000`（返回最近约 4000 根，约 2–3 个月），区间使用 `begin` / `end`（北京时间墙钟 `YYYYMMDDHHMMSS`，起始前扩 1 天 15 分钟、结束 15 分钟缓冲），时间为北京时间墙钟右端标记。
+  - **代码映射**（`instruments.futures_tradingvue_code`）：主连 `{品种}666`——上期所/大商所小写（`au666`、`rb666`、`ad666`、`m666`、`jd666`），郑商所大写（`SA666`、`AP666`、`UR666`）；具体月份合约 4 位月份——上期所/大商所小写 `rb2705`、`m2705`，郑商所大写 `SA2705`（输入 3 位月份 `SA705` 自动补 `2` 前缀为 `SA2705`）。上期能源（SC/LU/NR/BC/EC）与中金所（IF/IH/IC/IM）不在 TradingVue 期货清单中，不配置 `tradingvue_*`，直接从东方财富期货开始。
+  - **解析**：`data.kline` 每行 `[date, open, high, low, close, volume, tradeDay]`，解析 `date`（`YYYYMMDDHHMMSS` 或 `YYYYMMDDHHMM` 北京时间）、校验 OHLC 有限为正且 `low<=min(open,close)`/`high>=max(open,close)`、按时间去重并过滤 `> now+15 分钟` 的未来行；统计写入 `meta`（`bars_total/bars_added/bars_updated`、`available_first/last`、`future_skipped`、`skipped_bars` 等）。
+  - **本地累积库与统一回退**：每品种 `data/cache/cn_futures_{SYMBOL}_5m_local.json`；依次尝试 TradingVue 期货（若配置 `tradingvue_exchange/tradingvue_symbol`）→ 东方财富期货（若配置 `eastmoney_secid`）→ 新浪期货（`InnerFuturesNewService.getFewMinLine`，约 1023 根滚动窗口，过滤 `d > now + 5 分钟` 占位行）→ 本地库（`sync_mode=local_only`），每次成功都与本地库按时间合并并记录 `primary_source` / `fallback_used` / `fallback_source` / `primary_error` / `errors`。
+- **东方财富期货 5 分钟接口（上期能源 / 中金所 9 个品种主源，其余品种一级备用，v0.11.1）**：`GET https://push2his.eastmoney.com/api/qt/stock/kline/get`，参数 `secid=<市场>.<代码>`、`ut=fa5fd1943c7b386f172d6893dbfba10b`、`klt=5`、`fqt=1`、`fields1=f1,f2,f3,f4,f5,f6`、`fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61`。
+  - `secid` 由 `instruments.futures_eastmoney_secid(symbol)` 生成：上期所 `113`（小写+`m`/4 位数字，如 `113.rbm`、`113.aum`、`113.adm`、`113.rb2705`）、上期能源 `142`（`142.scm`）、大商所 `114`（`114.m2705`）、郑商所 `115`（大写+3 位月份，如 `115.SAM`、`115.SA705`，输入 4 位年份时去掉首位）、中金所 `220`（大写+`M`/4 位数字，如 `220.IFM`、`220.IF2703`）；不在产品映射中的自定义代码（如 `XX0`）无 `eastmoney_secid`，抛 `DATA_SOURCE_SKIPPED` 后直接走新浪备用源（自定义 `RB2705`/`SA2705` 等已能按品种映射自动匹配）。
   - 返回每行顺序为 `时间, 开盘, 收盘, 最高, 最低, 成交量, 成交额, 振幅, 涨跌幅, 涨跌额, 换手率`（北京时间墙钟右端标记，如 `09:05`、`15:00`、`21:05`、`23:00`）；全量拉取（`beg=0&end=20500101&lmt=5000`）实测约 4000 根（2–3 个月），区间拉取（`beg`/`end` 为北京时间起止各前后扩 1 天、`lmt=10000`）可回溯更早历史。解析时校验时间格式、OHLC 有限且为正、`low<=min(open,close)`/`high>=max(open,close)`、按时间去重并过滤 `> now+15 分钟` 的未来行，统计写入 `meta.last_batch`（`parsed/skipped/future_skipped/duplicates/code/name/decimal/dktotal`）。
   - 与黄金东方财富源共用 `providers/eastmoney.py` 的 IPv4 直连 + TLS SNI 助手 `_https_get_json`（空响应即视为频控并立即停止重试其他节点，避免加重限流）；东财频控期间（约 15 分钟窗口）自动回退新浪。
-  - **新浪期货备用源**：`GET https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_=/InnerFuturesNewService.getFewMinLine?symbol=<SINA_CODE>&type=5`（JSONP `var _t=([...]);`，每行 `d/o/h/l/c/v/p`，单次约 1023 根滚动窗口，过滤 `d > now + 5 分钟` 的未来占位行）。仅当主源失败时调用。
-  - **本地累积库与回退**：每个品种一个 `data/cache/cn_futures_{SYMBOL}_5m_local.json`（首次自动读取旧版 `sina_futures_{SYMBOL}_5m_local.json` 合并并在成功保存后删除旧文件，`meta.store_migrated=true`），每次成功抓取与本地库按时间合并（`bars_added` / `bars_updated`，保留跨来源历史）；主源与备用源都失败时导出本地库（`from_cache=true`、`sync_mode=local_only`、`cache_reason=network_error`），无本地库才抛 `DATA_FETCH_FAILED`（502，消息含「东方财富期货」与「新浪期货」错误）。
-  - **元数据**：`meta.source`（`eastmoney_futures` / `sina_futures`）、`meta.provider`、`meta.eastmoney_secid`、`meta.sina_symbol`、`meta.errors`、`meta.meta.fetch_mode`（`eastmoney_futures_kline_5m` / `sina_futures_5m` / `local_cache`）、`sync_mode`（`eastmoney_full` / `eastmoney_range` / `sina_full` / `sina_range` / `range_cache` / `local_only`）、`bars_total/bars_added/bars_updated/bars_returned`、`available_first/available_last`、`future_skipped`、`primary_source="eastmoney_futures"`、`fallback_used`、`primary_error`、`store_migrated`；区间模式附加 `range_request` / `range_bars` / `warmup_bars`。`summary.provider_label` 与实际 `fetch_runs.source` 同步（`东方财富期货` / `新浪期货`），回退时 `market_data` 输出 `fallback=true` 并由前端横幅提示原因。
+  - **新浪期货备用源**：`GET https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_=/InnerFuturesNewService.getFewMinLine?symbol=<SINA_CODE>&type=5`（JSONP `var _t=([...]);`，每行 `d/o/h/l/c/v/p`，单次约 1023 根滚动窗口，过滤 `d > now + 5 分钟` 的未来占位行）。仅当前序来源失败时调用。
+  - **本地累积库与回退**：每个品种一个 `data/cache/cn_futures_{SYMBOL}_5m_local.json`（首次自动读取旧版 `sina_futures_{SYMBOL}_5m_local.json` 合并并在成功保存后删除旧文件，`meta.store_migrated=true`），每次成功抓取与本地库按时间合并（`bars_added` / `bars_updated`，保留跨来源历史）；全部来源都失败时导出本地库（`from_cache=true`、`sync_mode=local_only`、`cache_reason=network_error`），无本地库才抛 `DATA_FETCH_FAILED`（502，消息含各来源错误）。
+  - **元数据**：`meta.source`（`tradingvue_futures` / `eastmoney_futures` / `sina_futures`）、`meta.provider`、`meta.tradingvue_exchange`、`meta.tradingvue_symbol`、`meta.eastmoney_secid`、`meta.sina_symbol`、`meta.errors`、`meta.meta.fetch_mode`（`tradingvue_futures_5m` / `eastmoney_futures_kline_5m` / `sina_futures_5m` / `local_cache`）、`sync_mode`（`tradingvue_full` / `tradingvue_range` / `eastmoney_full` / `eastmoney_range` / `sina_full` / `sina_range` / `range_cache` / `local_only`）、`bars_total/bars_added/bars_updated/bars_returned`、`available_first/available_last`、`future_skipped`、`primary_source`（首个可服务来源）、`fallback_used`、`fallback_source`、`primary_error`、`store_migrated`；区间模式附加 `range_request` / `range_bars` / `warmup_bars`。`summary.provider_label` 与实际 `fetch_runs.source` 同步（`TradingVue 期货` / `东方财富期货` / `新浪期货`），回退时 `market_data` 输出 `fallback=true` 并由前端横幅提示原因。
   - **区间模式**：以所选 UTC 起止区间向前多取 **1 天预热前缀**，从返回行与本地库切片；区间内无数据抛 `DATA_RANGE_UNAVAILABLE`，消息中给出当前可用范围（`available_first` ~ `available_last`）。
 - **东方财富 5 分钟 K 线接口（回退路径）**：`GET https://push2his.eastmoney.com/api/qt/stock/kline/get`
   - 参数：`secid=122.XAU`、`ut=fa5fd1943c7b386f172d6893dbfba10b`、`klt=5`、`fqt=0`、`lmt=2000`、`end=20500101`、`fields1=f1,f2,f3,f4,f5,f6`、`fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61`。
@@ -139,7 +143,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
   - **失败退避与本地优先**：增量请求失败时不再连带请求 `trends2`、也不切换到 CNBC，直接返回本地库（`from_cache=true`、`cache_reason=network_error`、`sync_mode=local_only`），按 180 / 600 / 900 / 1200 / 1800 秒递增退避；工作日内且本地最新 K 线落后超过 30 分钟时，才额外尝试一次 `trends2` 分时补齐（`sync_mode=incremental_resampled`，`meta.fetch_mode=trends2_resampled_5m`）。`force_refresh` 全量失败且本地库存在时同样回退本地库。
   - 原始响应缓存仍保留：`data/cache/eastmoney_122_XAU_5m.json`（全量 5 分钟响应）、`eastmoney_122_XAU_trends_5d.json`（分时原始响应）、`eastmoney_122_XAU_5m_resampled.json`（分时聚合结果）；入库后的 K 线、标注与抓取记录保存在 `data/workbench.sqlite`。
 - **备用源 CNBC**：`GET https://ts-api.cnbc.com/harmony/app/charts/5D.json?symbol=XAU=`，取 `barData.priceBars`（5 个交易日左右的 5 分钟 OHLC，`volume` 为 0）；用 `tradeTimeinMills` 换算北京时间并下取整到 5 分钟桶起点；剔除北京时间周六/周日记录后，仍按北京时间自然日取最近 3 日。原始响应缓存到 `data/cache/cnbc_XAU_5d.json`。
-- 多源调度顺序：黄金为 **TradingVue `X:GOLD` → 东方财富 `122.XAU` → CNBC `XAU=`**；中国期货为 **东方财富期货 `kline/get` → 新浪期货 `getFewMinLine` → 本地累积库**。实际来源写入 `fetch_runs.source`（`tradingvue` / `eastmoney` / `cnbc` / `eastmoney_futures` / `sina_futures`），前序源失败原因保留在 `meta.errors` / `meta.primary_errors` 与界面提示中。各数据源维护自己的本地库（`tradingvue_X_GOLD_5m_local.json`、`eastmoney_122_XAU_5m_local.json`、`cn_futures_{SYMBOL}_5m_local.json`），刷新失败时优先返回各自本地库，只有本地库为空且网络失败才进入下一数据源；入库时整表替换为当前来源数据，避免不同来源价格混用（期货本地库仅用于同品种跨源合并累积）。以 `meta.fetch_mode` 区分 `tradingvue_5m` / `kline_5m` / `trends2_resampled_5m` / `eastmoney_futures_kline_5m` / `sina_futures_5m` / `local_cache`，`meta.sync_mode` 区分 `full` / `incremental` / `incremental_resampled` / `eastmoney_full` / `eastmoney_range` / `sina_full` / `sina_range` / `range_cache` / `local_only`，`meta.cache_reason` 区分 `up_to_date` / `network_error`。
+- 多源调度顺序：黄金为 **TradingVue `X:GOLD` → 东方财富 `122.XAU` → CNBC `XAU=`**；中国期货为 **TradingVue 期货 `spechisperiodkline`（若品种配置 `tradingvue_*`）→ 东方财富期货 `kline/get`（若配置 `eastmoney_secid`）→ 新浪期货 `getFewMinLine` → 本地累积库**。实际来源写入 `fetch_runs.source`（`tradingvue` / `eastmoney` / `cnbc` / `tradingvue_futures` / `eastmoney_futures` / `sina_futures`），前序源失败原因保留在 `meta.errors` / `meta.primary_errors` 与界面提示中。各数据源维护自己的本地库（`tradingvue_X_GOLD_5m_local.json`、`eastmoney_122_XAU_5m_local.json`、`cn_futures_{SYMBOL}_5m_local.json`），刷新失败时优先返回各自本地库，只有本地库为空且网络失败才进入下一数据源；入库时整表替换为当前来源数据，避免不同来源价格混用（期货本地库仅用于同品种跨源合并累积）。以 `meta.fetch_mode` 区分 `tradingvue_5m` / `kline_5m` / `trends2_resampled_5m` / `tradingvue_futures_5m` / `eastmoney_futures_kline_5m` / `sina_futures_5m` / `local_cache`，`meta.sync_mode` 区分 `full` / `incremental` / `incremental_resampled` / `tradingvue_full` / `tradingvue_range` / `eastmoney_full` / `eastmoney_range` / `sina_full` / `sina_range` / `range_cache` / `local_only`，`meta.cache_reason` 区分 `up_to_date` / `network_error`。
 - 仅当主源与备用源均不可用且无缓存时返回用户可读错误。
 - 只有调用 `POST /api/data/fetch`（手动刷新）或 `POST /api/data/demo` 时才更新数据，服务端不设定时任务。
 
@@ -273,8 +277,8 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 - 一键抓取默认最近 3 个北京时间自然日，返回交易日、K 线数、缺口、未完成数、来源、缓存状态、数据指纹。
 - **可选抓取时间范围（v0.10.0）**：顶栏「时间范围」提供 `最近 N 天`（1–30 个北京时间自然日；`> 5` 天转为区间抓取）与 `自定义时间`（北京时间起止 `YYYY-MM-DDTHH:mm`，最长 31 天，带今天 / 昨天 / 近 3/7/30 天快捷项），点「应用并抓取」即按所选范围抓取分析；非法范围前端即时提示并禁用按钮，服务端返回 `422 INVALID_RANGE`；区间无数据 `502 DATA_EMPTY_RANGE`、抓取失败 `502 DATA_RANGE_FETCH_FAILED` 时保留原有 K 线；历史区间由 TradingVue `begin`/`end` 回溯并额外多取 1 天预热，但只展示所选区间；选择持久化在 `localStorage`（`gold-pa-fetch-range-v1`）。
 - **手动刷新**：工作台顶部提供“刷新数据”按钮，图表操作区提供“手动刷新”按钮；点击后按当前所选时间范围抓取并重跑规则分析（`最近 N ≤ 5 天`以本地已保存的 5 分钟 K 线库为起点，只向主数据源增量请求缺失的最新 K 线；`N > 5` 或自定义区间按区间向 TradingVue 拉取）；本地已是最新或处于退避期时只提示“本地已是最新/使用本地数据”，不发起网络请求。页面加载、停留期间均不自动刷新，也不做定时轮询；连续/并发点击时后端按顺序串行处理，同一时刻只有一次抓取流程会访问数据源，避免并发请求触发频控。
-- **品种目录与切换（v0.11.0）**：`GET /api/instruments` 返回 39 个品种（现货黄金 + 38 个中国期货主连）+ 自定义合约，每项含 `provider`（`eastmoney_futures`）、`provider_label`（`东方财富期货`）、`eastmoney_secid` 与 `sina_symbol`；顶栏 `InstrumentMenu` 支持搜索代码/名称/交易所，输入未知但合法的期货代码（正则 `^(?:[A-Z]{1,3}0|[A-Z]{1,2}\d{3,4})$`，如 `RB2705`）可直接作为自定义合约；未知品种返回 `422 UNKNOWN_INSTRUMENT`，前端自动回退到 `XAUUSD`；切换品种同步 URL `?symbol=`（默认 `XAUUSD` 时省略）、清空筛选/回放/选中状态并加载该品种手动画线。
-- **中国期货抓取（v0.11.1）**：`POST /api/data/fetch` 接受 `symbol`，期货优先走东方财富期货 5 分钟 `kline/get`（按品种映射 `secid`），不可用时自动回退新浪期货并合并本地累积库 `cn_futures_{SYMBOL}_5m_local.json`；区间抓取向主源传 `beg`/`end` 并多取 1 天预热，覆盖不到时 `DATA_RANGE_UNAVAILABLE` 提示可用范围；期货空态隐藏「加载演示数据」，`/api/data/demo` 期货返回 422。
+- **品种目录与切换（v0.12.0）**：`GET /api/instruments` 返回 **80 个品种**（现货黄金 + 79 个中国期货主连：上期所 20、上期能源 5、大商所 23、郑商所 27、中金所 4）+ 自定义合约；每项含 `provider`（`tradingvue_futures` / `eastmoney_futures`）、`provider_label`（`TradingVue 期货` / `东方财富期货`）、`tradingvue_exchange`、`tradingvue_symbol`、`eastmoney_secid` 与 `sina_symbol`（70 个上期所/大商所/郑商所品种为 `tradingvue_futures`，9 个上期能源/中金所品种为 `eastmoney_futures`）。顶栏 `InstrumentMenu` 按「现货黄金 / 中国期货 · 上期所 / 上期能源 / 大商所 / 郑商所 / 中金所」分组，支持搜索代码/名称/交易所；输入未知但合法的期货代码（正则 `^(?:[A-Z]{1,3}0|[A-Z]{1,2}\d{3,4})$`，如 `RB2705`、`SA2705`）可直接作为自定义合约并自动匹配行情源（按 `_FUTURES_PRODUCTS` 匹配 `tradingvue_exchange/tradingvue_symbol` 与 `eastmoney_secid`）。未知品种返回 `422 UNKNOWN_INSTRUMENT`，前端自动回退到 `XAUUSD`；切换品种同步 URL `?symbol=`（默认 `XAUUSD` 时省略）、清空筛选/回放/选中状态并加载该品种手动画线。
+- **中国期货抓取（v0.12.0）**：`POST /api/data/fetch` 接受 `symbol`，期货按 **TradingVue 期货（70 个品种，`begin=-4000` / 区间 `begin`+`end` 墙钟，主连 `{代码}666`）→ 东方财富期货（上期能源/中金所 9 个品种主源，其余品种一级备用，`kline/get`，按品种映射 `secid`）→ 新浪期货 `getFewMinLine` → 本地累积库 `cn_futures_{SYMBOL}_5m_local.json`** 逐级尝试并合并本地历史；区间抓取向当前可服务来源传起止并多取 1 天预热，覆盖不到时 `DATA_RANGE_UNAVAILABLE` 提示可用范围；TradingVue 不可用时自动回退东方财富期货再回退新浪期货，`meta.primary_source` / `fallback_used` / `fallback_source` / `primary_error` / `errors` 记录回退链路；标注 key 含 `symbol`（`sha1(symbol|origin|signal_ts|setup_code|direction|salt)`），同一形态信号在不同品种间不冲突，旧库非手动 key 启动时自动迁移；期货空态隐藏「加载演示数据」，`/api/data/demo` 期货返回 422 `DEMO_UNAVAILABLE`。
 - 抓取成功自动入库、自动运行规则分析、自动更新待审核标注。
 - TradingVue 失败自动按顺序回退东方财富、CNBC 并提示实际来源；本地库存在时优先返回本地数据；全部来源均失败才可读报错；提供“加载演示数据”（合成数据，界面明确标注 `demo`）。
 - 数据状态条始终可见：来源、日期范围、K 线数、异常缺口、指纹、抓取时间。
@@ -287,13 +291,13 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 - **逐根回放 / 任意起点回放**：图表下方控制条支持逐根播放/暂停/单步/首尾跳转/调速/拖动进度，快捷键 `←/→/空格/Esc`，`?replay=1` 可与 `?session=` 组合直达；点击图表任意 K 线可保留此前所有 K 线并从该根开始逐根回放，支持 `?replay=1&bar=<索引>` 指定起点；回放时图表、价格头与审核队列按游标截断不剧透未来，统计仍为全量。
 - **回放模拟交易（TradingView 式）**：底部常驻交易条按当前回放 K 线收盘价市价成交（未在回放时点击 `BUY` / `SELL` 会自动从选中 K 线或第一根开始回放），支持净额账户（单一持仓、加仓均价、平半、反手）、限价 / 止损挂单及成交后自动挂出的止损止盈、图表上拖动止损 / 止盈 / 挂单线改价；初始资金 $100,000、杠杆 1:100、数量单位盎司；所有操作以 K 线时间为锚点写入浏览器 `localStorage`，按回放游标确定性重算，刷新页面或前后拖动进度都会还原到该时点的持仓、挂单、成交与统计；支持导出已平仓交易 CSV。
 - **手动画线（v0.11.0）**：图表上方画线工具条（光标 + 8 种工具 + 颜色/线宽 + 清空）支持趋势线、射线、水平线、垂直线、平行通道、矩形、斐波那契回撤与文字标注；可选中、整体拖动、拖动控制点修改、Delete 删除、Esc 取消；按品种持久化到 `localStorage`，受「手动画线」图层开关控制；在回放、时段筛选与切换品种时仍可正常显示与绘制（锚点不在当前可见 K 线范围内时跳过绘制）。
-- **中国期货界面适配（v0.11.1）**：`PriceHeader` 显示品种代码、名称、交易所与「东方财富期货」徽章（实际来源为新浪备用源时显示「新浪期货」）；来源 chip 为「东方财富期货 · 代码」或回退时的「新浪期货 · 代码（备用源）」；主源回退时顶部显示横幅说明原因与回退动作；空态文案、刷新按钮 title、品种菜单底部说明与页脚来源均按东方财富期货主源 / 新浪期货备用源动态显示；时段条为 全部/日盘/夜盘；期货不渲染模拟交易底栏与交易图例，改为说明提示条（保留逐根回放、画线与规则标注复盘）。
+- **中国期货界面适配（v0.12.0）**：`PriceHeader` 显示品种代码、名称、交易所与来源徽章（「TradingVue 期货」/「东方财富期货」/「新浪期货」）；来源 chip 为「TradingVue 期货 · 代码」/「东方财富期货 · 代码」/「新浪期货 · 代码（备用源）」；TradingVue 期货失败回退东方财富、TradingVue 与东财均失败回退新浪、或东财主源失败回退新浪时顶部横幅分级说明原因与回退动作；空态文案、刷新按钮 title、品种菜单底部说明（「期货数据源：TradingVue 期货 / 东方财富期货 / 新浪期货（自动回退，本地累积）」）与页脚来源均按实际来源动态显示；时段条为 全部/日盘/夜盘；期货不渲染模拟交易底栏与交易图例，改为说明提示条（保留逐根回放、画线与规则标注复盘）。
 - 点击标注或 K 线：右侧显示详情；点击 K 线记录为手动新增时的信号 K 线。
 - 空状态：无数据时显示抓取/演示入口；错误状态可重试。
 
 ### F3 规则分析与标注（P0）
 - 直接运行 `pa_analyzer.py v2.0`，提供分析器版本号 `pa_analyzer_v2.0`；工作台响应额外输出 `context_v2`（Always In、更高周期趋势、日类型、交易区间、关键位、形态、情景概率、执行方式与 Brooks 文字复盘）。
-- 自动生成 `H{n}`/`L{n}`/`WEDGE_BOTTOM`/`WEDGE_TOP` 标注（H/L 直接采用 v2.0 状态机给出的入场/止损/1R·2R 目标；楔形仅在动量衰减、收敛且反转确认后标注）；同信号同方向同结构唯一。
+- 自动生成 `H{n}`/`L{n}`/`WEDGE_BOTTOM`/`WEDGE_TOP` 标注（H/L 直接采用 v2.0 状态机给出的入场/止损/1R·2R 目标；楔形仅在动量衰减、收敛且反转确认后标注）；同品种内同信号同方向同结构唯一（key 含 `symbol`，跨品种互不冲突，v0.12.0）。
 - 触发模拟按 6.3 节；输出 `entry_bar_ts`、`entry_price`、`outcome`、`r_multiple`。
 - 重新分析不覆盖 `human_touched=1` 的标注；清理当前窗口外、未被人处理的旧自动标注。
 
@@ -367,10 +371,10 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 │   ├── app/
 │   │   ├── main.py
 │   │   ├── config.py
-│   │   ├── instruments.py       # 品种目录（XAUUSD + 38 期货主连 + 自定义）
+│   │   ├── instruments.py       # 品种目录（XAUUSD + 79 个中国期货主连 + 自定义）
 │   │   ├── db.py
 │   │   ├── providers/eastmoney.py
-│   │   ├── providers/cn_futures.py   # 东方财富期货 5 分钟主源 + 新浪期货备用 + 本地累积 + 区间切片
+│   │   ├── providers/cn_futures.py   # TradingVue 期货主源 + 东方财富期货 + 新浪期货备用 + 本地累积 + 区间切片
 │   │   └── services/
 │   │       ├── sessions.py
 │   │       ├── legacy_analyzer.py
@@ -422,8 +426,9 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | AC-15 | 回放模拟交易完全仿 TradingView：底部交易条常驻并可用（数量 1/10/50/100 盎司、止损/止盈、挂单、SELL/BUY 一键市价），未回放时点市价按钮自动从选中 K 线或第一根进入回放；持仓 / 订单 / 账户 / 统计四个 tab 与止损止盈、挂单弹层完整可用；支持市价开平仓、加仓均价、平半、反手、限价/止损挂单、括号止损止盈、跳空按开盘价成交、同根按 OHLC 路径保守撮合（先止损后止盈），初始资金 $100,000、杠杆 1:100，统计包含净盈亏、胜率、利润因子、盈亏比、平均每笔、最大回撤、多空与时段分项、已实现资金曲线与 CSV 导出；图表可拖动止损/止盈/挂单线改价，挂单标签可取消，成交与平仓有箭头/圆圈标记；所有操作以 K 线时间为锚点保存在浏览器 `localStorage`，前后拖动回放游标、刷新（`bar` 参数）或退出回放后结果确定性一致，不入库、不入 Git |
 | AC-16 | 可选择抓取时间范围：`days` 1–30（>5 天按北京时间自然日区间回溯）与自定义 `start`/`end`（北京时间，最长 31 天）；自定义区间向 TradingVue `begin`/`end` 请求并含 1 天预热前缀，但入库展示、标注与审核队列只包含所选 UTC 区间内的 K 线（如 `09:00–15:00` 得 73 根）；顶部显示「自定义区间 · N 个交易日」，刷新后选择保持；非法范围返回 `422 INVALID_RANGE`，无数据/失败返回 502 且不清空已有 K 线；备用源覆盖不到区间时提示 `DATA_RANGE_UNAVAILABLE` |
 | AC-17 | 图表 9 类标记（EMA20、规则标注标记、选中标注价位线、摆动点、楔形连线、交易日分隔线、手动画线、模拟成交标记、持仓/挂单线与标签）均可独立显示/隐藏：「显示」弹层逐项勾选生效，隐藏后对应 canvas 标记/线段/画线、DOM 色带/分隔线/交易标签同步消失，底部图例同步变化，支持全部显示与恢复默认，选择刷新后保留（`localStorage`） |
-| AC-18 | 中国期货 5 分钟源：`GET /api/instruments` 返回 39 个内置品种与自定义合约支持（含 `provider=eastmoney_futures`、`provider_label=东方财富期货`、`eastmoney_secid`）；切换品种后 URL `?symbol=`、K 线、标注、统计、导出、手动画线完全隔离；`POST /api/data/fetch` 以 `symbol` 优先抓取东方财富期货 `kline/get`（约 4000 根，字段顺序 `时间,开,收,高,低,量`，校验/去重/过滤未来行）并合并本地累积库 `cn_futures_{SYMBOL}_5m_local.json`（`bars_added`/`bars_updated`、旧 `sina_futures_*` 库自动迁移删除）；东财不可用时自动回退新浪期货（`fallback_used=true`、`summary.provider_label=新浪期货`、界面横幅提示），均失败回退本地库（`local_only`）；期货时段 `gold_session=day|night`、界面「全部/日盘/夜盘」筛选与计数正确；区间抓取传 `beg`/`end`、支持 1 天预热并能提示 `DATA_RANGE_UNAVAILABLE` 可用范围；无 `eastmoney_secid` 的自定义代码走新浪回退；未知品种 422 `UNKNOWN_INSTRUMENT`，期货演示数据 422 `DEMO_UNAVAILABLE`；`/api/data/fetch`、`workbench`、`bars`、`annotations`、`stats`、`export` 均支持 `symbol` 参数且黄金数据不受影响 |
+| AC-18 | 中国期货 5 分钟源：`GET /api/instruments` 返回 80 个内置品种（上期所 20、上期能源 5、大商所 23、郑商所 27、中金所 4 + 黄金）与自定义合约支持，70 个上期所/大商所/郑商所品种为 `provider=tradingvue_futures` / `provider_label=TradingVue 期货` / `tradingvue_exchange` / `tradingvue_symbol`（如 `AU0→shfe/au666`、`SA0→zce/SA666`），9 个上期能源/中金所品种为 `provider=eastmoney_futures`，均带 `eastmoney_secid` 与 `sina_symbol`；切换品种后 URL `?symbol=`、K 线、标注、统计、导出、手动画线完全隔离；`POST /api/data/fetch` 以 `symbol` 按 **TradingVue 期货（`begin=-4000`，字段 `date,open,high,low,close,volume,tradeDay`，解析校验/去重/过滤未来行）→ 东方财富期货 `kline/get`（约 4000 根，字段 `时间,开,收,高,低,量`）→ 新浪期货 `getFewMinLine` → 本地累积库 `cn_futures_{SYMBOL}_5m_local.json`（`bars_added`/`bars_updated`、旧 `sina_futures_*` 库自动迁移删除）** 逐级回退；TradingVue 失败自动回退东方财富或新浪（`fallback_used=true`、`meta.primary_source` / `fallback_source` / `primary_error`、`summary.provider_label` 与界面横幅同步）；上期能源/中金所品种跳过 TradingVue 走东财主源；东财失败回退新浪；全部失败回退本地库（`local_only`）；跨品种相同信号 K 线不冲突（标注 key 含 `symbol`，旧非手动 key 启动自动迁移）；期货时段 `gold_session=day|night`、界面「全部/日盘/夜盘」筛选与计数正确；区间抓取传 `begin`/`end`（TradingVue 墙钟）或 `beg`/`end`（东财），支持 1 天预热并能提示 `DATA_RANGE_UNAVAILABLE` 可用范围；无映射自定义代码走新浪回退；未知品种 422 `UNKNOWN_INSTRUMENT`，期货演示数据 422 `DEMO_UNAVAILABLE`；`/api/data/fetch`、`workbench`、`bars`、`annotations`、`stats`、`export` 均支持 `symbol` 参数且黄金数据不受影响 |
 | AC-19 | 手动画线（参照 TradingView）：工具条提供光标、趋势线、射线、水平线、垂直线、平行通道、矩形、斐波那契回撤、文字标注与 6 色 / 3 档线宽；各工具按 1/2/3 次点击创建并带实时预览，文字标注输入后 Enter 提交；创建后自动回到光标模式并选中；光标模式可拖动整体平移、拖动控制点修改（含通道宽度），Delete/Backspace 删除，Esc 取消，点击空白取消选中；画线按 K 线时间戳 + 价格锚定，缩放/平移/刷新/回放/切换品种后位置保持；按品种存入 `localStorage`（`gold-pa-drawings-v1:{SYMBOL}`），关闭「手动画线」图层后画布清空且不可编辑，重新开启恢复；工具条清空仅影响当前品种；`chartDrawings.ts` 8 项单测覆盖斐波那契价位、通道偏移、数据校验与存储键 |
+| AC-20 | TradingVue 期货主源（v0.12.0）：70 个上期所/大商所/郑商所主连可经 `mkt.tradingvue.com/v1/{shfe|dce|zce}/other/spechisperiodkline` 抓取 5 分钟 K 线（主连 `{代码}666`、具体月份 `rb2705`/`SA2705`）；全量 `begin=-4000` 与区间 `begin`/`end`（北京时间墙钟）均解析为 UTC，过滤未来行/非法 OHLC/重复行；默认 3 日窗口展示最近 2–3 个交易日且本地累积库持续增长；`/api/health` 返回 `futures_sources=["tradingvue_futures","eastmoney_futures","sina_futures"]`；`/api/instruments` 80 项且自定义 `RB2705`/`SA2705` 同时带 `tradingvue_*` 与 `eastmoney_secid`；跨品种相同形态信号标注不冲突 |
 
 ---
 
@@ -445,6 +450,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | M11 | v0.10.0：可按最近 1–30 天或任意北京时间区间（最长 31 天）抓取/回溯 K 线并通过 TradingVue `begin`/`end` 拉取历史数据；图表 8 类标记可分组逐项显示/隐藏并持久化 | 已完成 |
 | M12 | v0.11.0：新增中国期货 5 分钟数据源（新浪期货，38 个主连 + 自定义合约，本地累积 / 区间预热 / 日盘夜盘时段）与多品种切换；新增 TradingView 风格手动画线工具（趋势线/射线/水平线/垂直线/平行通道/矩形/斐波那契/文字，选中拖动/改点/删除/图层开关/按品种持久化） | 已完成 |
 | M13 | v0.11.1：中国期货数据源切换为东方财富期货 5 分钟 `kline/get` 主源（按品种生成 `secid`，约 4000 根 / 支持 `beg`/`end` 区间，校验未来行与非法 OHLC），新浪期货降为自动备用源；本地累积库改为 `cn_futures_{SYMBOL}_5m_local.json` 并自动迁移删除旧 `sina_futures_*`；`summary.provider_label` / 来源 chip / 徽章 / 页脚按实际来源动态显示，回退时顶部横幅提示主源错误；品种菜单与文档示例更新为 `RB2705`/`SA2705` | 已完成 |
+| M14 | v0.12.0：接入 TradingVue 期货数据源（`mkt.tradingvue.com/v1/{shfe|dce|zce}/other/spechisperiodkline`，主连 `{代码}666`、约 4000 根 / 区间 `begin`+`end`）并扩展中国期货目录至 79 个主连（上期所 20 + 上期能源 5 + 大商所 23 + 郑商所 27 + 中金所 4；70 个 TradingVue 主源 + 9 个东方财富主源，统一三级回退 TradingVue 期货→东方财富期货→新浪期货→本地库）；修复跨品种自动标注 key 冲突并自动迁移旧 key；前端来源标签/回退横幅/品种菜单/空态文案/测试与文档同步至 v0.12.0 | 已完成 |
 
 ---
 
@@ -460,7 +466,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | 各平台对亚盘/美盘边界的定义不完全一致 | 按用户口径：亚盘固定北京时间 09:00–15:00，美盘为美东 RTH 09:30–16:00（随美东 DST 换算到北京时间），并在界面展示当前口径与时间范围 |
 | 数据不实时 | 界面明确提示手动刷新；用户点击刷新时重新抓取，避免误以为是实时行情 |
 | 交易样本少 | 统计只作复盘；显式样本量提示；不展示收益承诺 |
-| 中国期货主源东方财富接口与非官方新浪期货备用接口均可能触发频控（东财约 15 分钟空响应窗口、新浪滚动窗口仅约 1023 根且末尾可能带未来占位行） | 主源走 IPv4 直连助手、空响应即停止重试避免加重频控，失败自动回退新浪并过滤 `d > now + 5 分钟` 占位行；每次刷新都合并到本地累积库 `cn_futures_{SYMBOL}_5m_local.json` 并保留跨源历史；两源均失败回退本地库；界面显式提示实际来源与回退原因；区间覆盖不足时报 `DATA_RANGE_UNAVAILABLE` 并提示可用范围；不把期货接入模拟交易以免混淆 USD 口径 |
+| 中国期货 TradingVue 期货公开接口、东方财富接口（约 15 分钟频控空响应窗口）与非官方新浪期货备用接口（滚动窗口仅约 1023 根且末尾可能带未来占位行）均可能限流/变更/不可达；TradingVue 未覆盖上期能源与中金所 | TradingVue 期货作为上期所/大商所/郑商所 70 个品种主源（全量 `begin=-4000` 并落本地累积库），失败回退东方财富期货（IPv4 直连助手、空响应即停止重试）再回退新浪期货并过滤 `d > now + 5 分钟` 占位行；上期能源/中金所 9 个品种以东方财富期货为主源并回退新浪；每次刷新都合并到 `cn_futures_{SYMBOL}_5m_local.json` 保留跨源历史，全部失败回退本地库；界面显式提示实际来源与分级回退原因；区间覆盖不足时报 `DATA_RANGE_UNAVAILABLE`；不把期货接入模拟交易以免混淆 USD 口径 |
 | 手动画线只保存在浏览器 `localStorage` | 界面注明按品种保存在本机；不参与后端导出；清理浏览器数据会丢失；数据结构带版本前缀 `gold-pa-drawings-v1:`，读取时校验非法项 |
 
 待定但不阻塞实现：
@@ -494,3 +500,4 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 
 | v0.11.0 | 2026-12-26 | 新增中国期货 5 分钟数据源与多品种切换：`instruments.py` 品种目录（现货黄金 + 上期所/上期能源/大商所/郑商所/中金所 38 个主连 + 自定义期货合约正则校验，`config.get_settings(symbol)` 多品种配置，`/api/instruments`、`UNKNOWN_INSTRUMENT` 422）；`providers/cn_futures.py` 接入新浪期货 `getFewMinLine`（JSONP、北京时间墙钟、过滤未来占位行、`sina_futures_{SYMBOL}_5m_local.json` 本地累积合并与失败回退、区间 1 天预热与 `DATA_RANGE_UNAVAILABLE` 可用范围提示）；期货时段 `day 09:00–15:15 / night 21:00–次日 03:00`（`gold_session=day|night`，界面全部/日盘/夜盘），`workbench/bars/annotations/stats/export/fetch` 全部按 `symbol` 隔离，导出文件名含品种代码，`/api/data/demo` 期货 422 `DEMO_UNAVAILABLE`；前端新增 `InstrumentMenu` 品种菜单（搜索/分组/自定义合约）、URL `?symbol=` 同步、期货头部/来源 chip/时段条/空态/页脚适配，期货暂隐藏模拟交易条改为说明提示；新增 TradingView 风格手动画线：`chartDrawings.ts` 数据模型与按品种 `localStorage` 持久化、`DrawingToolbar` 工具条（光标/趋势线/射线/水平线/垂直线/平行通道/矩形/斐波那契回撤/文字标注 + 6 色 + 3 线宽 + 清空）、`ChartPanel` 高 DPI 画布叠加层（实时预览、选中高亮与控制点、整体拖动、控制点/通道宽度拖动、Delete 删除、Esc 取消、图层开关控制）与 `drawings` 图层（共 9 类），文字标注内联输入；新增前端画线单测 8 项（共 29 项）、后端测试 67 项（含期货解析/合并/回退/区间、品种隔离、期货时段）；前后端与文档版本统一为 v0.11.0 |
 | v0.11.1 | 2026-12-26 | 中国期货数据源切换到更稳定的东方财富期货 5 分钟 `kline/get` 主源并保留新浪期货自动备用：`instruments.py` 新增 `_FUTURES_PRODUCTS` 与 `futures_eastmoney_secid`（上期所/上期能源/大商所/郑商所/中金所 38 个主连 → `113.aum`、`142.scm`、`115.SAM`、`220.IFM` 等；具体月份如 `RB2705` → `113.rb2705`、`SA2705` → `115.SA705`；无映射自定义代码回退新浪），`Instrument` 与 `Settings` 增加 `eastmoney_secid`，`provider` 改为 `eastmoney_futures` / `provider_label=东方财富期货`；`providers/cn_futures.py` 重写为东财主源（`ut/klt=5/fqt=1/beg/end/lmt`，全量约 4000 根、区间 `lmt=10000`，解析 `时间,开,收,高,低,量` 并校验 OHLC/去重/过滤未来行，复用 IPv4 直连助手）+ 新浪备用（原 JSONP 解析与占位行过滤）+ 本地库 `cn_futures_{SYMBOL}_5m_local.json`（自动迁移删除旧 `sina_futures_{SYMBOL}_5m_local.json`），统一 `meta`（`fetch_mode`/`sync_mode`/`fallback_used`/`primary_error`/`store_migrated`）；`market_data.py` 不再覆盖来源，回退时输出 `fallback=true` 与 `primary_errors`；`workbench_service.py` 按实际来源输出 `summary.provider_label`；前端来源 chip / 期货徽章 / 页脚 / 刷新按钮 title / 空态文案 / 品种菜单改为东方财富期货主源 + 新浪期货备用，回退时顶部横幅说明主源错误并 toast 提示；后端测试重写期货用例并新增映射、东财解析、参数校验、区间、旧库迁移、无 secid 回退等共 73 项；前后端与文档版本统一为 v0.11.1 |
+| v0.12.0 | 2026-12-26 | 接入 TradingVue 期货数据源并扩展中国期货目录：`instruments.py` 扩充为 `_FUTURES_PRODUCTS` 79 个主连（上期所 20、上期能源 5、大商所 23、郑商所 27、中金所 4），新增 `tradingvue_exchange/tradingvue_symbol` 与 `futures_tradingvue_code`（主连 `{代码}666`，郑商所大写；具体月份 `RB2705`→`rb2705`、`SA2705`→`SA2705`），70 个上期所/大商所/郑商所品种 `provider=tradingvue_futures`、9 个上期能源/中金所品种 `provider=eastmoney_futures`，`/api/instruments` 共 80 项；`config.py` 增加 `tradingvue_exchange/tradingvue_symbol`；`providers/cn_futures.py` 重写为 TradingVue 期货（`spechisperiodkline`，`select/period=5/code/type=min/exempt=0/dtbeocflag=open`，全量 `begin=-4000`、区间北京时间墙钟 `begin`/`end`，解析 `date,open,high,low,close,volume,tradeDay`、过滤未来/非法 OHLC/去重）→ 东方财富期货 → 新浪期货 → 本地累积库三级回退，输出 `primary_source/fallback_source/primary_error/sync_mode` 等；`market_data.py` 输出实际来源 `tradingvue_futures`/`eastmoney_futures`/`sina_futures` 与 `fallback`、`primary_errors`；`main.py` 版本 v0.12.0，`/api/health` 增 `futures_sources`；修复跨品种自动标注 `annotations.key` 冲突：`annotation_engine._make_key` 纳入 `symbol`（`sha1(symbol|origin|signal_ts|setup_code|direction|salt)`），`db._migrate_annotation_keys` 启动时迁移非手动旧 key；`workbench_service` 来源标签表 `TradingVue 期货/东方财富期货/新浪期货` 与 `instrument` 字段透传；前端 `App.tsx` 来源动态标签、分级回退横幅、空态/页脚/刷新 title、来源 chip，`InstrumentMenu` 分组与自定义合约文案，types 增字段；后端测试 79 项（新增 TradingVue 解析/参数/区间、三级回退、INE/CFFEX 东财主源、自定义回退、key 迁移与碰撞回归）、前端 29 项通过；README 与 PRD 同步 v0.12.0 |

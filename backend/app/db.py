@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -113,10 +114,50 @@ def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
 
+def _legacy_annotation_key(origin: str, signal_ts: str, setup_code: str, direction: str) -> str:
+    raw = f"{origin}|{signal_ts}|{setup_code}|{direction}|"
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def _scoped_annotation_key(symbol: str, origin: str, signal_ts: str, setup_code: str, direction: str) -> str:
+    raw = f"{symbol}|{origin}|{signal_ts}|{setup_code}|{direction}|"
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def _migrate_annotation_keys(conn: sqlite3.Connection) -> None:
+    """Rewrite legacy (pre-v0.12.0) auto-annotation keys to include the symbol.
+
+    Auto keys used to hash only ``origin|signal_ts|setup_code|direction``, so
+    identical rule signals on two instruments collided on the UNIQUE key.
+    Legacy untouched/human-touched rows are migrated in place; manual rows
+    already carry a creation-time salt and are left as-is.
+    """
+    rows = conn.execute(
+        "SELECT id, key, symbol, origin, setup_code, direction, signal_bar_ts "
+        "FROM annotations WHERE origin != 'manual'"
+    ).fetchall()
+    for row in rows:
+        legacy = _legacy_annotation_key(
+            row["origin"], row["signal_bar_ts"], row["setup_code"], row["direction"]
+        )
+        if row["key"] != legacy:
+            continue
+        scoped = _scoped_annotation_key(
+            row["symbol"], row["origin"], row["signal_bar_ts"], row["setup_code"], row["direction"]
+        )
+        if scoped == row["key"]:
+            continue
+        try:
+            conn.execute("UPDATE annotations SET key=? WHERE id=?", (scoped, row["id"]))
+        except sqlite3.IntegrityError:
+            pass
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_conn(db_path)
     try:
         conn.executescript(SCHEMA)
+        _migrate_annotation_keys(conn)
         _ensure_columns(
             conn,
             "fetch_runs",

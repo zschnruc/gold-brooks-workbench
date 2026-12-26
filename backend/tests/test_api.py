@@ -336,10 +336,18 @@ def test_instruments_catalog_and_futures_symbol_isolation(client, monkeypatch):
     assert cat["default"] == "XAUUSD" and cat["active"] == "XAUUSD"
     symbols = {i["symbol"] for i in cat["instruments"]}
     assert {"XAUUSD", "AU0", "RB0", "SC0", "IF0", "IM0"} <= symbols
+    # 1 spot gold + 79 Chinese futures (70 TradingVue-covered + 9 INE/CFFEX).
+    assert len(cat["instruments"]) == 80
     au = next(i for i in cat["instruments"] if i["symbol"] == "AU0")
     assert au["market"] == "cn_futures" and au["tick_size"] == 0.02
-    assert au["provider"] == "eastmoney_futures" and au["provider_label"] == "东方财富期货"
+    assert au["provider"] == "tradingvue_futures" and au["provider_label"] == "TradingVue 期货"
     assert au["eastmoney_secid"] == "113.aum" and au["sina_symbol"] == "AU0"
+    assert au["tradingvue_exchange"] == "shfe" and au["tradingvue_symbol"] == "au666"
+    sc = next(i for i in cat["instruments"] if i["symbol"] == "SC0")
+    assert sc["provider"] == "eastmoney_futures" and sc["provider_label"] == "东方财富期货"
+    assert sc["eastmoney_secid"] == "142.scm" and sc["tradingvue_symbol"] == ""
+    zn = next(i for i in cat["instruments"] if i["symbol"] == "ZN0")
+    assert zn["name"] == "沪锌主连" and zn["provider"] == "tradingvue_futures"
 
     # Unknown codes are rejected with a readable 422; custom futures codes resolve.
     bad = client.get("/api/workbench?symbol=NOPE")
@@ -348,6 +356,10 @@ def test_instruments_catalog_and_futures_symbol_isolation(client, monkeypatch):
     assert custom.status_code == 200
     assert custom.json()["summary"]["symbol"] == "RB2705"
     assert custom.json()["summary"]["market"] == "cn_futures"
+    custom_cfg = custom.json()["config"]["instrument"]
+    assert custom_cfg["provider"] == "tradingvue_futures"
+    assert custom_cfg["tradingvue_exchange"] == "shfe" and custom_cfg["tradingvue_symbol"] == "rb2705"
+    assert custom_cfg["eastmoney_secid"] == "113.rb2705"
 
     # Futures sessions/config are day/night; demo data is gold-only.
     before = client.get("/api/workbench?symbol=AU0").json()
@@ -366,15 +378,15 @@ def test_instruments_catalog_and_futures_symbol_isolation(client, monkeypatch):
         return (
             generate_demo_raw_rows(),
             {
-                "source": "eastmoney_futures",
+                "source": "tradingvue_futures",
                 "fallback": False,
                 "from_cache": False,
                 "fetched_at": "2026-12-26T07:00:00Z",
                 "meta": {
-                    "fetch_mode": "eastmoney_futures_kline_5m",
-                    "sync_mode": "eastmoney_full",
+                    "fetch_mode": "tradingvue_futures_5m",
+                    "sync_mode": "tradingvue_full",
                     "bars_added": 900,
-                    "primary_source": "eastmoney_futures",
+                    "primary_source": "tradingvue_futures",
                     "fallback_used": False,
                     "primary_error": None,
                 },
@@ -389,7 +401,7 @@ def test_instruments_catalog_and_futures_symbol_isolation(client, monkeypatch):
     assert captured == {"symbol": "AU0", "market": "cn_futures", "tick": 0.02, "session_mode": "cn_futures"}
     s = data["summary"]
     assert s["symbol"] == "AU0" and s["symbol_name"] == "沪金主连" and s["market"] == "cn_futures"
-    assert s["source"] == "eastmoney_futures" and s["provider_label"] == "东方财富期货"
+    assert s["source"] == "tradingvue_futures" and s["provider_label"] == "TradingVue 期货"
     assert set(s["sessions"]) == {"2026-12-17", "2026-12-18", "2026-12-21"}
     assert all(b["gold_session"] in {"day", "night", None} for b in data["bars"])
     assert any(b["gold_session"] == "day" for b in data["bars"])
@@ -411,8 +423,37 @@ def test_instruments_catalog_and_futures_symbol_isolation(client, monkeypatch):
     assert len(exp.json()["annotations"]) == len(data["annotations"])
     assert "au0_5m_" in exp.headers["content-disposition"]
 
-    # Sina fallback is reflected in the summary provider label.
+    # Fallback sources are reflected in the summary provider label.
     def fake_fetch_fallback(settings, force_refresh=False, start_utc=None, end_utc=None):
+        return (
+            generate_demo_raw_rows(),
+            {
+                "source": "eastmoney_futures",
+                "fallback": True,
+                "from_cache": False,
+                "fetched_at": "2026-12-26T07:00:00Z",
+                "meta": {
+                    "fetch_mode": "eastmoney_futures_kline_5m",
+                    "sync_mode": "eastmoney_full",
+                    "bars_added": 0,
+                    "primary_source": "tradingvue_futures",
+                    "fallback_used": True,
+                    "fallback_source": "eastmoney_futures",
+                    "primary_error": "DATA_EMPTY: TradingVue 期货接口返回空响应",
+                },
+                "errors": ["TradingVue 期货：DATA_EMPTY: TradingVue 期货接口返回空响应"],
+            },
+        )
+
+    monkeypatch.setattr("app.main.fetch_market_data", fake_fetch_fallback)
+    fb = client.post("/api/data/fetch", json={"symbol": "AU0", "days": 3})
+    assert fb.status_code == 200, fb.text
+    fbd = fb.json()
+    assert fbd["summary"]["source"] == "eastmoney_futures"
+    assert fbd["summary"]["provider_label"] == "东方财富期货"
+    assert fbd["ingest"]["meta"]["fallback_used"] is True
+
+    def fake_fetch_sina_fallback(settings, force_refresh=False, start_utc=None, end_utc=None):
         return (
             generate_demo_raw_rows(),
             {
@@ -424,18 +465,94 @@ def test_instruments_catalog_and_futures_symbol_isolation(client, monkeypatch):
                     "fetch_mode": "sina_futures_5m",
                     "sync_mode": "sina_full",
                     "bars_added": 0,
-                    "primary_source": "eastmoney_futures",
+                    "primary_source": "tradingvue_futures",
                     "fallback_used": True,
-                    "primary_error": "DATA_EMPTY: 东方财富期货接口返回空响应",
+                    "fallback_source": "sina_futures",
+                    "primary_error": "DATA_EMPTY: TradingVue 期货接口返回空响应",
                 },
-                "errors": ["东方财富期货：DATA_EMPTY: 东方财富期货接口返回空响应"],
+                "errors": [
+                    "TradingVue 期货：DATA_EMPTY: TradingVue 期货接口返回空响应",
+                    "东方财富期货：DATA_EMPTY: 东方财富期货接口返回空响应",
+                ],
             },
         )
 
-    monkeypatch.setattr("app.main.fetch_market_data", fake_fetch_fallback)
-    fb = client.post("/api/data/fetch", json={"symbol": "AU0", "days": 3})
-    assert fb.status_code == 200, fb.text
-    fbd = fb.json()
-    assert fbd["summary"]["source"] == "sina_futures"
-    assert fbd["summary"]["provider_label"] == "新浪期货"
-    assert fbd["ingest"]["meta"]["fallback_used"] is True
+    monkeypatch.setattr("app.main.fetch_market_data", fake_fetch_sina_fallback)
+    fb2 = client.post("/api/data/fetch", json={"symbol": "AU0", "days": 3})
+    assert fb2.status_code == 200, fb2.text
+    fbd2 = fb2.json()
+    assert fbd2["summary"]["source"] == "sina_futures"
+    assert fbd2["summary"]["provider_label"] == "新浪期货"
+    assert fbd2["ingest"]["meta"]["fallback_used"] is True
+
+
+def test_identical_signal_bars_on_two_symbols_do_not_collide(client, monkeypatch):
+    from app.services.demo_data import generate_demo_raw_rows
+
+    def fake_fetch(settings, force_refresh=False, start_utc=None, end_utc=None):
+        return (
+            generate_demo_raw_rows(),
+            {
+                "source": "tradingvue_futures",
+                "fallback": False,
+                "from_cache": False,
+                "fetched_at": "2026-12-26T07:00:00Z",
+                "meta": {
+                    "fetch_mode": "tradingvue_futures_5m",
+                    "sync_mode": "tradingvue_full",
+                    "primary_source": "tradingvue_futures",
+                    "fallback_used": False,
+                },
+                "errors": [],
+            },
+        )
+
+    # AD0 and ZN0 share tick_size=5.0, so identical demo bars yield identical
+    # signal bars (before the symbol-scoped key fix these collided).
+    monkeypatch.setattr("app.main.fetch_market_data", fake_fetch)
+    r1 = client.post("/api/data/fetch", json={"symbol": "AD0", "days": 3})
+    r2 = client.post("/api/data/fetch", json={"symbol": "ZN0", "days": 3})
+    assert r1.status_code == 200, r1.text
+    assert r2.status_code == 200, r2.text
+    a1 = client.get("/api/annotations?symbol=AD0").json()
+    a2 = client.get("/api/annotations?symbol=ZN0").json()
+    assert len(a1) == len(a2) > 0
+    assert {a["symbol"] for a in a1} == {"AD0"}
+    assert {a["symbol"] for a in a2} == {"ZN0"}
+    assert not ({a["key"] for a in a1} & {a["key"] for a in a2})
+
+
+def test_legacy_annotation_keys_are_scoped_on_init(tmp_path):
+    from app.db import _legacy_annotation_key, _scoped_annotation_key, get_conn, init_db
+
+    db_path = tmp_path / "legacy.sqlite"
+    init_db(db_path)
+    old_key = _legacy_annotation_key("legacy", "2026-12-23T15:00:00Z", "H2", "long")
+    conn = get_conn(db_path)
+    try:
+        conn.execute(
+            """
+            INSERT INTO annotations (
+                key, symbol, interval, origin, setup_code, direction, session_date, signal_bar_ts,
+                entry_trigger, stop_price, target_1, target_2, rationale, invalidation,
+                status, outcome, created_at, updated_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                old_key, "AU0", "5m", "legacy", "H2", "long", "2026-12-23", "2026-12-23T15:00:00Z",
+                1.0, 0.5, 2.0, 3.0, "r", "i", "pending", "pending_trigger",
+                "2026-12-23T00:00:00Z", "2026-12-23T00:00:00Z",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    init_db(db_path)
+    conn = get_conn(db_path)
+    try:
+        row = conn.execute("SELECT key, symbol FROM annotations").fetchone()
+    finally:
+        conn.close()
+    assert row["symbol"] == "AU0"
+    assert row["key"] == _scoped_annotation_key("AU0", "legacy", "2026-12-23T15:00:00Z", "H2", "long")

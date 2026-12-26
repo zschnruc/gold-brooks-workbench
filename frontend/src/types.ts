@@ -17,6 +17,8 @@ export interface InstrumentInfo {
   tick_size: number;
   sina_symbol?: string;
   eastmoney_secid?: string;
+  tradingvue_exchange?: string;
+  tradingvue_symbol?: string;
   custom?: boolean;
 }
 
@@ -227,6 +229,9 @@ export interface PublicConfig {
     exchange?: string;
     provider?: string;
     provider_label?: string;
+    tradingvue_exchange?: string;
+    tradingvue_symbol?: string;
+    eastmoney_secid?: string;
     session_mode?: string;
     price_decimals?: number;
     tick_size?: number;

@@ -46,6 +46,8 @@ class Settings:
     provider_label: str
     session_mode: str
     sina_symbol: str
+    tradingvue_exchange: str
+    tradingvue_symbol: str
     price_decimals: int
     interval: str
     interval_minutes: int
@@ -81,6 +83,8 @@ def _base_settings() -> Settings:
         provider_label=gold.provider_label,
         session_mode=gold.session_mode,
         sina_symbol=gold.sina_symbol,
+        tradingvue_exchange=gold.tradingvue_exchange or "X",
+        tradingvue_symbol=gold.tradingvue_symbol or "GOLD",
         price_decimals=gold.price_decimals,
         interval="5m",
         interval_minutes=5,
@@ -111,6 +115,12 @@ def _apply_instrument(base: Settings, instrument: Instrument) -> Settings:
         provider_label=instrument.provider_label,
         session_mode=instrument.session_mode,
         sina_symbol=instrument.sina_symbol,
+        tradingvue_exchange=(
+            instrument.tradingvue_exchange if instrument.market == "cn_futures" else base.tradingvue_exchange
+        ),
+        tradingvue_symbol=(
+            instrument.tradingvue_symbol if instrument.market == "cn_futures" else base.tradingvue_symbol
+        ),
         price_decimals=instrument.price_decimals,
         tick_size=instrument.tick_size,
         eastmoney_secid=(

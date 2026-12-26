@@ -226,8 +226,11 @@ def simulate_trigger(
     }
 
 
-def _make_key(origin: str, signal_ts: str, setup_code: str, direction: str, salt: str = "") -> str:
-    raw = f"{origin}|{signal_ts}|{setup_code}|{direction}|{salt}"
+def _make_key(
+    symbol: str, origin: str, signal_ts: str, setup_code: str, direction: str, salt: str = ""
+) -> str:
+    """Stable per-instrument annotation key (identical signals on different symbols must not collide)."""
+    raw = f"{symbol}|{origin}|{signal_ts}|{setup_code}|{direction}|{salt}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:32]
 
 
@@ -375,7 +378,7 @@ def generate_rule_annotations(
             rationale, invalidation = event.rationale, event.invalidation
         else:
             rationale, invalidation = _build_rationale(event, bars, direction, trigger, stop, tick)
-        key = _make_key(event.kind, sig["ts"], event.setup_code, direction)
+        key = _make_key(settings.symbol, event.kind, sig["ts"], event.setup_code, direction)
         if key in seen_keys:
             continue
         seen_keys.add(key)
@@ -445,7 +448,7 @@ def build_manual_annotation(
         horizon_bars=settings.horizon_bars,
     )
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    key = _make_key("manual", sig["ts"], setup_code, direction, salt=now)
+    key = _make_key(settings.symbol, "manual", sig["ts"], setup_code, direction, salt=now)
     side = "做多" if direction == "long" else "做空"
     rationale = f"手动新增：{setup_code} {side}，信号K线 {_fmt_dt(sig['ts'])}（市场周期：{sig['market_cycle']}）。"
     invalidation = (
