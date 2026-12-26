@@ -7,7 +7,6 @@ import {
   StepForwardIcon,
 } from "./Icons";
 import { fmtClock, fmtPercent, fmtPrice, fmtShort } from "../lib/format";
-import type { ReplayTradeSummary, TradeDirection } from "../lib/replayTrade";
 import type { Bar } from "../types";
 
 const SPEEDS = [0.5, 1, 2, 4, 8];
@@ -21,7 +20,6 @@ interface Props {
   currentBar: Bar | null;
   prevBar: Bar | null;
   clickedBar: Bar | null;
-  tradeSummary?: ReplayTradeSummary | null;
   onStart: () => void;
   onStartFromBar: () => void;
   onExit: () => void;
@@ -29,7 +27,6 @@ interface Props {
   onStep: (delta: number) => void;
   onSeek: (index: number) => void;
   onSpeed: (speed: number) => void;
-  onOpenTrade: (direction: TradeDirection) => void;
 }
 
 export default function ReplayBar({
@@ -41,7 +38,6 @@ export default function ReplayBar({
   currentBar,
   prevBar,
   clickedBar,
-  tradeSummary,
   onStart,
   onStartFromBar,
   onExit,
@@ -49,7 +45,6 @@ export default function ReplayBar({
   onStep,
   onSeek,
   onSpeed,
-  onOpenTrade,
 }: Props) {
   if (!active) {
     return (
@@ -67,29 +62,8 @@ export default function ReplayBar({
             <PlayIcon size={12} /> 从 {fmtShort(clickedBar.ts)} 回放
           </button>
         )}
-        <span className="replay-idle-divider" />
-        <div className="replay-trade-actions" role="group" aria-label="模拟开仓">
-          <button
-            type="button"
-            className="replay-trade-btn long"
-            onClick={() => onOpenTrade("long")}
-            disabled={total === 0}
-            title="模拟做多：自动开启逐根回放（优先从选中的 K 线），并设定止损与止盈"
-          >
-            做多
-          </button>
-          <button
-            type="button"
-            className="replay-trade-btn short"
-            onClick={() => onOpenTrade("short")}
-            disabled={total === 0}
-            title="模拟做空：自动开启逐根回放（优先从选中的 K 线），并设定止损与止盈"
-          >
-            做空
-          </button>
-        </div>
         <span className="replay-idle-hint">
-          点击图表任意 K 线可从该根开始逐根回放；点「做多 / 做空」自动进入回放并模拟开仓、设止损止盈 · ← / → 单步，空格播放/暂停
+          点击图表任意 K 线可从该根开始逐根回放（保留此前所有 K 线）；在底部「模拟交易」面板用 BUY / SELL 市价开仓、挂单、设置止损止盈 · ← / → 单步，空格播放/暂停
         </span>
       </div>
     );
@@ -106,36 +80,6 @@ export default function ReplayBar({
       <span className="replay-tag" title="点击图表任意 K 线可从该根开始逐根回放，保留此前所有 K 线">
         <i /> 回放中
       </span>
-      <div className="replay-trade-actions" role="group" aria-label="模拟开仓">
-        <button
-          type="button"
-          className="replay-trade-btn long"
-          onClick={() => onOpenTrade("long")}
-          disabled={!currentBar}
-          title="在当前回放 K 线模拟做多，可设止损与止盈"
-        >
-          做多
-        </button>
-        <button
-          type="button"
-          className="replay-trade-btn short"
-          onClick={() => onOpenTrade("short")}
-          disabled={!currentBar}
-          title="在当前回放 K 线模拟做空，可设止损与止盈"
-        >
-          做空
-        </button>
-      </div>
-      {tradeSummary && tradeSummary.total > 0 && (
-        <span
-          className={`replay-trade-pnl ${tradeSummary.total_pnl_r >= 0 ? "up" : "down"}`}
-          title={`模拟交易 ${tradeSummary.total} 笔 · 已平仓 ${tradeSummary.closed} 笔 · 持仓 ${tradeSummary.open} 笔 · 胜率 ${tradeSummary.win_rate === null ? "—" : fmtPercent(tradeSummary.win_rate)} · 详见右侧「模拟交易」`}
-        >
-          {tradeSummary.total_pnl_r >= 0 ? "+" : ""}
-          {tradeSummary.total_pnl_r.toFixed(2)}R
-          {tradeSummary.open > 0 ? ` · ${tradeSummary.open} 持仓` : ""}
-        </span>
-      )}
       <div className="replay-transport" role="group" aria-label="回放控制">
         <button type="button" className="replay-btn" onClick={() => onSeek(0)} disabled={index <= 0} title="回到第一根">
           <SkipBackIcon size={14} />

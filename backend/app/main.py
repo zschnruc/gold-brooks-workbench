@@ -29,7 +29,7 @@ from .services.workbench_service import (
     update_annotation,
 )
 
-app = FastAPI(title="Gold Brooks Workbench", version="0.8.1")
+app = FastAPI(title="Gold Brooks Workbench", version="0.9.0")
 
 app.add_middleware(
     CORSMiddleware,

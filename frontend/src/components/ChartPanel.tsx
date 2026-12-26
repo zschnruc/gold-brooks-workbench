@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   ColorType,
   CrosshairMode,
@@ -15,15 +15,18 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 
-import type { ReplayTrade } from "../lib/replayTrade";
+import { round2, type TradingResult } from "../lib/replayTrading";
 import type { Annotation, Bar, SwingPoint, Wedge } from "../types";
 import {
   barTimeSec,
   directionCN,
   fmtClock,
+  fmtQty,
+  fmtUsd,
   goldSessionCN,
   fmtMonth,
   fmtMonthDay,
+  fmtPercent,
   fmtPlainPrice,
   fmtPrice,
   fmtShort,
@@ -31,6 +34,8 @@ import {
   sessionLabel,
   setupShort,
   statusCN,
+  signedPct,
+  signedUsd,
 } from "../lib/format";
 
 const C = {
@@ -47,13 +52,50 @@ const C = {
   ink: "#1D1B18",
   blue: "#3B6FA1",
   swing: "#B9AD98",
+  tradeSl: "#B0693C",
+  tradeTp: "#3B6FA1",
+  tradeOrder: "#B2863B",
 };
+
+interface Band {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface OverlayLine {
+  key: string;
+  kind: "entry" | "stop" | "target" | "order";
+  y: number;
+  top: number;
+  price: number;
+  label: string;
+  sub: string;
+  tone: "long" | "short" | "sl" | "tp" | "order";
+  draggable: boolean;
+  orderId?: string;
+}
 
 interface OverlayState {
   separators: { x: number; label: string; key: string }[];
-  risk: { left: number; top: number; width: number; height: number } | null;
-  reward: { left: number; top: number; width: number; height: number } | null;
+  risk: Band | null;
+  reward: Band | null;
+  tradeRisk: Band | null;
+  tradeReward: Band | null;
+  tradeLines: OverlayLine[];
   width: number;
+  height: number;
+}
+
+interface LineDrag {
+  key: string;
+  kind: "stop" | "target" | "order";
+  orderId?: string;
+  price: number;
+  y: number;
+  startPrice: number;
+  moved: boolean;
 }
 
 interface Props {
@@ -63,9 +105,11 @@ interface Props {
   wedges: Wedge[];
   annotations: Annotation[];
   selected: Annotation | null;
-  /** Practice trades evaluated at the current replay cursor. */
-  trades: ReplayTrade[];
-  selectedTradeId: string | null;
+  /** Paper trading state evaluated at the current replay cursor. */
+  trading: TradingResult | null;
+  onUpdateBracket: (patch: { stop?: number | null; target?: number | null }) => void;
+  onCancelOrder: (id: string) => void;
+  onModifyOrder: (id: string, price: number) => void;
   showEma: boolean;
   showSwings: boolean;
   showWedges: boolean;
@@ -112,8 +156,10 @@ export default function ChartPanel({
   wedges,
   annotations,
   selected,
-  trades,
-  selectedTradeId,
+  trading,
+  onUpdateBracket,
+  onCancelOrder,
+  onModifyOrder,
   showEma,
   showSwings,
   showWedges,
@@ -129,6 +175,7 @@ export default function ChartPanel({
   const emaRef = useRef<ISeriesApi<"Line"> | null>(null);
   const wedgeSeriesRef = useRef<ISeriesApi<"Line">[]>([]);
   const priceLinesRef = useRef<IPriceLine[]>([]);
+  const tradePriceLinesRef = useRef<IPriceLine[]>([]);
   const overlayRafRef = useRef<number | null>(null);
   const datasetKeyRef = useRef<string>("");
   const prevBarsMetaRef = useRef<{ len: number; firstTs: string; replay: boolean } | null>(null);
@@ -140,10 +187,19 @@ export default function ChartPanel({
   selectedRef.current = selected;
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
+  const tradingRef = useRef<TradingResult | null>(trading);
+  tradingRef.current = trading;
+  const dragRef = useRef<LineDrag | null>(null);
   const onSelectRef = useRef(onSelectAnnotation);
   onSelectRef.current = onSelectAnnotation;
   const onBarClickRef = useRef(onBarClick);
   onBarClickRef.current = onBarClick;
+  const onUpdateBracketRef = useRef(onUpdateBracket);
+  onUpdateBracketRef.current = onUpdateBracket;
+  const onCancelOrderRef = useRef(onCancelOrder);
+  onCancelOrderRef.current = onCancelOrder;
+  const onModifyOrderRef = useRef(onModifyOrder);
+  onModifyOrderRef.current = onModifyOrder;
   const replayActiveRef = useRef(replayActive);
   replayActiveRef.current = replayActive;
 
@@ -175,8 +231,19 @@ export default function ChartPanel({
   timeMapRef.current = timeMap;
 
   const [hover, setHover] = useState<{ bar: Bar; x: number; y: number } | null>(null);
-  const [overlay, setOverlay] = useState<OverlayState>({ separators: [], risk: null, reward: null, width: 0 });
+  const [overlay, setOverlay] = useState<OverlayState>({
+    separators: [],
+    risk: null,
+    reward: null,
+    tradeRisk: null,
+    tradeReward: null,
+    tradeLines: [],
+    width: 0,
+    height: 0,
+  });
   const [denseView, setDenseView] = useState(false);
+  const [drag, setDrag] = useState<LineDrag | null>(null);
+  const dragActive = drag !== null;
 
   const updateOverlayNow = useCallback(() => {
     const chart = chartRef.current;
@@ -184,6 +251,7 @@ export default function ChartPanel({
     const el = containerRef.current;
     if (!chart || !series || !el) return;
     const width = el.clientWidth;
+    const height = el.clientHeight;
     const ts = chart.timeScale();
     const range = ts.getVisibleLogicalRange();
     const nextDense = Boolean(range && range.to - range.from > 240);
@@ -238,7 +306,128 @@ export default function ChartPanel({
         };
       }
     }
-    setOverlay({ separators: seps, risk, reward, width });
+
+    // Paper trading overlays: position bands, entry / stop / target / order tags.
+    let tradeRisk: Band | null = null;
+    let tradeReward: Band | null = null;
+    const tradeLines: OverlayLine[] = [];
+    const tr = tradingRef.current;
+    const dragNow = dragRef.current;
+    if (tr && tr.last_price !== null) {
+      const yOf = (price: number): number | null => {
+        const raw = series.priceToCoordinate(price);
+        return raw === null ? null : Number(raw);
+      };
+      const right = Math.max(0, width - 70);
+      const pos = tr.position;
+      if (pos) {
+        const stopPrice = dragNow?.kind === "stop" ? dragNow.price : pos.stop;
+        const targetPrice = dragNow?.kind === "target" ? dragNow.price : pos.target;
+        const entryY = yOf(pos.avg_price);
+
+        let bandLeft = 0;
+        const entryPlot = timeMapRef.current.toPlot(barTimeSec(pos.opened_bar_ts));
+        const rawEntryX = entryPlot === null ? null : ts.timeToCoordinate(entryPlot);
+        if (rawEntryX !== null) {
+          bandLeft = Math.max(0, Math.min(width - 6, Number(rawEntryX)));
+        }
+
+        if (entryY !== null) {
+          const stopY = stopPrice !== null ? yOf(stopPrice) : null;
+          const targetY = targetPrice !== null ? yOf(targetPrice) : null;
+          if (stopY !== null) {
+            tradeRisk = {
+              left: bandLeft,
+              width: Math.max(0, right - bandLeft),
+              top: Math.min(entryY, stopY),
+              height: Math.max(0, Math.abs(entryY - stopY)),
+            };
+          }
+          if (targetY !== null) {
+            tradeReward = {
+              left: bandLeft,
+              width: Math.max(0, right - bandLeft),
+              top: Math.min(entryY, targetY),
+              height: Math.max(0, Math.abs(entryY - targetY)),
+            };
+          }
+          tradeLines.push({
+            key: "pos-entry",
+            kind: "entry",
+            y: entryY,
+            top: 0,
+            price: pos.avg_price,
+            label: `${pos.side === "buy" ? "多" : "空"} ${fmtQty(pos.qty)} @ ${fmtPlainPrice(pos.avg_price)}`,
+            sub: `${signedUsd(pos.unrealized_pnl)} ${signedPct(pos.unrealized_pct)}`,
+            tone: pos.side === "buy" ? "long" : "short",
+            draggable: false,
+          });
+        }
+        if (stopPrice !== null) {
+          const y = yOf(stopPrice);
+          if (y !== null) {
+            tradeLines.push({
+              key: "pos-stop",
+              kind: "stop",
+              y,
+              top: 0,
+              price: stopPrice,
+              label: `止损 ${fmtPlainPrice(stopPrice)}`,
+              sub: `风险 ${fmtUsd(Math.abs(pos.avg_price - stopPrice) * pos.qty)}`,
+              tone: "sl",
+              draggable: true,
+            });
+          }
+        }
+        if (targetPrice !== null) {
+          const y = yOf(targetPrice);
+          if (y !== null) {
+            tradeLines.push({
+              key: "pos-target",
+              kind: "target",
+              y,
+              top: 0,
+              price: targetPrice,
+              label: `止盈 ${fmtPlainPrice(targetPrice)}`,
+              sub: `目标 ${fmtUsd(Math.abs(targetPrice - pos.avg_price) * pos.qty)}`,
+              tone: "tp",
+              draggable: true,
+            });
+          }
+        }
+      }
+      for (const o of tr.orders) {
+        const preview = dragNow?.kind === "order" && dragNow.orderId === o.id;
+        const price = preview ? dragNow.price : o.price;
+        const y = yOf(price);
+        if (y === null) continue;
+        tradeLines.push({
+          key: `order-${o.id}`,
+          kind: "order",
+          y,
+          top: 0,
+          price,
+          label: `${o.side === "buy" ? "买" : "卖"}${o.kind === "limit" ? "限价" : "止损"} ${fmtQty(o.qty)}`,
+          sub: fmtPlainPrice(price),
+          tone: "order",
+          draggable: true,
+          orderId: o.id,
+        });
+      }
+    }
+
+    // Stack tags from top to bottom so nearby lines do not overlap.
+    tradeLines.sort((a, b) => a.y - b.y);
+    let lastTop = -Infinity;
+    for (const line of tradeLines) {
+      let t = Math.max(2, Math.min(height - 22, line.y - 10));
+      if (t < lastTop + 22) t = lastTop + 22;
+      t = Math.min(t, height - 22);
+      line.top = t;
+      lastTop = t;
+    }
+
+    setOverlay({ separators: seps, risk, reward, tradeRisk, tradeReward, tradeLines, width, height });
   }, []);
 
   const scheduleOverlay = useCallback(() => {
@@ -248,6 +437,75 @@ export default function ChartPanel({
       updateOverlayNow();
     });
   }, [updateOverlayNow]);
+
+  // Drag stop / target / pending-order lines directly on the chart.
+  useEffect(() => {
+    if (!dragActive) return;
+    const onMove = (ev: PointerEvent) => {
+      const chart = chartRef.current;
+      const series = candleRef.current;
+      const el = containerRef.current;
+      if (!chart || !series || !el) return;
+      const cur = dragRef.current;
+      if (!cur) return;
+      const rect = el.getBoundingClientRect();
+      const y = Math.max(0, Math.min(rect.height, ev.clientY - rect.top));
+      const raw = series.coordinateToPrice(y);
+      if (raw === null) return;
+      const price = Math.max(0.01, round2(Number(raw)));
+      const next: LineDrag = {
+        ...cur,
+        price,
+        y,
+        moved: cur.moved || Math.abs(price - cur.startPrice) >= 0.005,
+      };
+      dragRef.current = next;
+      setDrag(next);
+      scheduleOverlay();
+    };
+    const onUp = () => {
+      const cur = dragRef.current;
+      dragRef.current = null;
+      setDrag(null);
+      if (cur && cur.moved && Math.abs(cur.price - cur.startPrice) >= 0.005) {
+        if (cur.kind === "stop") onUpdateBracketRef.current({ stop: cur.price });
+        else if (cur.kind === "target") onUpdateBracketRef.current({ target: cur.price });
+        else if (cur.kind === "order" && cur.orderId) onModifyOrderRef.current(cur.orderId, cur.price);
+      }
+      scheduleOverlay();
+    };
+    const onCancel = () => {
+      dragRef.current = null;
+      setDrag(null);
+      scheduleOverlay();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
+  }, [dragActive, scheduleOverlay]);
+
+  const startLineDrag = useCallback((e: ReactPointerEvent<HTMLDivElement>, line: OverlayLine) => {
+    if (!line.draggable) return;
+    if (line.kind !== "stop" && line.kind !== "target" && line.kind !== "order") return;
+    e.preventDefault();
+    e.stopPropagation();
+    const next: LineDrag = {
+      key: line.key,
+      kind: line.kind,
+      orderId: line.orderId,
+      price: line.price,
+      y: line.y,
+      startPrice: line.price,
+      moved: false,
+    };
+    dragRef.current = next;
+    setDrag(next);
+  }, []);
 
   // Create chart once on mount.
   useEffect(() => {
@@ -390,6 +648,7 @@ export default function ChartPanel({
       emaRef.current = null;
       wedgeSeriesRef.current = [];
       priceLinesRef.current = [];
+      tradePriceLinesRef.current = [];
     };
   }, [scheduleOverlay]);
 
@@ -553,33 +812,39 @@ export default function ChartPanel({
       }
     }
 
-    // Practice trade entries and exits (with realized R on the exit marker).
-    for (const t of trades) {
-      if (t.status === "pending") continue;
-      const isSel = selectedTradeId === t.id;
-      const compact = denseView && !isSel;
-      const entryPlot = timeMap.toPlot(barTimeSec(t.entry_bar_ts));
-      if (entryPlot !== null) {
-        markers.push({
-          time: entryPlot,
-          position: t.direction === "long" ? "belowBar" : "aboveBar",
-          shape: t.direction === "long" ? "arrowUp" : "arrowDown",
-          color: t.direction === "long" ? C.bull : C.bear,
-          text: compact ? "" : `${isSel ? "● " : ""}${t.direction === "long" ? "多" : "空"} ${fmtPlainPrice(t.entry_price)}`,
-          size: isSel ? 1.4 : 1.0,
-        });
-      }
-      if (t.exit_bar_ts) {
-        const exitPlot = timeMap.toPlot(barTimeSec(t.exit_bar_ts));
-        if (exitPlot !== null) {
-          const pnl = t.pnl_r ?? 0;
+    // Paper trade fills: entries as arrows, exits as P&L circles.
+    if (trading) {
+      for (const f of trading.fills) {
+        const plot = timeMap.toPlot(barTimeSec(f.bar_ts));
+        if (plot === null) continue;
+        if (f.action === "entry") {
           markers.push({
-            time: exitPlot,
-            position: t.direction === "long" ? "belowBar" : "aboveBar",
+            time: plot,
+            position: f.side === "buy" ? "belowBar" : "aboveBar",
+            shape: f.side === "buy" ? "arrowUp" : "arrowDown",
+            color: f.side === "buy" ? C.bull : C.bear,
+            text: denseView ? "" : `${f.side === "buy" ? "买" : "卖"} ${fmtQty(f.qty)}`,
+            size: 1.05,
+          });
+        } else {
+          const pnl = f.pnl ?? 0;
+          const label =
+            f.reason === "sl"
+              ? "止损"
+              : f.reason === "tp"
+                ? "止盈"
+                : f.reason === "reverse"
+                  ? "反手"
+                  : f.reason === "order"
+                    ? "挂单"
+                    : "平仓";
+          markers.push({
+            time: plot,
+            position: f.side === "sell" ? "aboveBar" : "belowBar",
             shape: "circle",
             color: pnl > 0 ? C.bull : pnl < 0 ? C.bear : C.text,
-            text: compact ? "" : `${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}R`,
-            size: isSel ? 1.35 : 0.95,
+            text: denseView ? "" : `${label} ${signedUsd(pnl)}`,
+            size: 0.95,
           });
         }
       }
@@ -615,7 +880,7 @@ export default function ChartPanel({
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     candle.setMarkers(markers);
     scheduleOverlay();
-  }, [annotations, selected, trades, selectedTradeId, showSwings, swingHighs, swingLows, denseView, timeMap, scheduleOverlay]);
+  }, [annotations, selected, trading, showSwings, swingHighs, swingLows, denseView, timeMap, scheduleOverlay]);
 
   useEffect(() => {
     applyMarkers();
@@ -673,47 +938,83 @@ export default function ChartPanel({
       }
     }
     priceLinesRef.current = [];
-    if (!selected) {
-      scheduleOverlay();
-      return;
+    if (selected) {
+      const dirColor = selected.direction === "long" ? C.bull : C.bear;
+      const add = (price: number, title: string, color: string, style: LineStyle, width: LineWidth) => {
+        const line = candle.createPriceLine({
+          price,
+          color,
+          lineWidth: width,
+          lineStyle: style,
+          axisLabelVisible: true,
+          title,
+        });
+        priceLinesRef.current.push(line);
+      };
+      add(selected.target_2, `T2 ${fmtPlainPrice(selected.target_2)}`, "#8AA8C2", LineStyle.Dotted, 1);
+      add(selected.target_1, `T1 ${fmtPlainPrice(selected.target_1)}`, C.blue, LineStyle.Dashed, 1);
+      add(selected.entry_trigger, `触发 ${fmtPlainPrice(selected.entry_trigger)}`, dirColor, LineStyle.Dotted, 1);
+      if (selected.entry_price !== null && selected.entry_price !== selected.entry_trigger) {
+        add(selected.entry_price, `入场 ${fmtPlainPrice(selected.entry_price)}`, C.ink, LineStyle.Solid, 2);
+      }
+      add(selected.stop_price, `止损 ${fmtPlainPrice(selected.stop_price)}`, "#8C8578", LineStyle.Dashed, 1);
     }
-    const dirColor = selected.direction === "long" ? C.bull : C.bear;
-    const add = (price: number, title: string, color: string, style: LineStyle, width: LineWidth) => {
-      const line = candle.createPriceLine({
-        price,
-        color,
-        lineWidth: width,
-        lineStyle: style,
-        axisLabelVisible: true,
-        title,
-      });
-      priceLinesRef.current.push(line);
-    };
-    add(selected.target_2, `T2 ${fmtPlainPrice(selected.target_2)}`, "#8AA8C2", LineStyle.Dotted, 1);
-    add(selected.target_1, `T1 ${fmtPlainPrice(selected.target_1)}`, C.blue, LineStyle.Dashed, 1);
-    add(selected.entry_trigger, `触发 ${fmtPlainPrice(selected.entry_trigger)}`, dirColor, LineStyle.Dotted, 1);
-    if (selected.entry_price !== null && selected.entry_price !== selected.entry_trigger) {
-      add(selected.entry_price, `入场 ${fmtPlainPrice(selected.entry_price)}`, C.ink, LineStyle.Solid, 2);
-    }
-    add(selected.stop_price, `止损 ${fmtPlainPrice(selected.stop_price)}`, "#8C8578", LineStyle.Dashed, 1);
+    scheduleOverlay();
+  }, [selected, scheduleOverlay]);
 
-    // Price lines for open practice trades (and the selected trade if any).
-    const openTrades = trades.filter((t) => t.status === "open").slice(-3);
-    const shownTrades = selectedTradeId
-      ? [...openTrades.filter((t) => t.id !== selectedTradeId), ...trades.filter((t) => t.id === selectedTradeId && t.status !== "pending")]
-      : openTrades;
-    for (const t of shownTrades) {
-      const tag = t.direction === "long" ? "多" : "空";
-      const tColor = t.direction === "long" ? C.bull : C.bear;
-      add(t.entry_price, `${tag}入 ${fmtPlainPrice(t.entry_price)}`, tColor, LineStyle.Solid, 2);
-      add(t.stop_price, `${tag}损 ${fmtPlainPrice(t.stop_price)}`, "#8C8578", LineStyle.Dashed, 1);
-      add(t.target_price, `${tag}盈 ${fmtPlainPrice(t.target_price)}`, C.blue, LineStyle.Dashed, 1);
-      if (t.exit_price !== null) {
-        add(t.exit_price, `${tag}出 ${fmtPlainPrice(t.exit_price)}`, (t.pnl_r ?? 0) >= 0 ? C.bull : C.bear, LineStyle.Dotted, 1);
+  // Paper trading price lines: position entry / stop / target and working orders.
+  const draggingKind = drag?.kind ?? null;
+  const draggingOrderId = drag?.orderId ?? null;
+  useEffect(() => {
+    const candle = candleRef.current;
+    if (!candle) return;
+    for (const line of tradePriceLinesRef.current) {
+      try {
+        candle.removePriceLine(line);
+      } catch {
+        // ignore
+      }
+    }
+    tradePriceLinesRef.current = [];
+    if (trading) {
+      const add = (price: number, color: string, style: LineStyle, width: LineWidth, title: string) => {
+        const line = candle.createPriceLine({
+          price,
+          color,
+          lineWidth: width,
+          lineStyle: style,
+          axisLabelVisible: true,
+          title,
+        });
+        tradePriceLinesRef.current.push(line);
+      };
+      const pos = trading.position;
+      if (pos) {
+        add(pos.avg_price, pos.side === "buy" ? C.bull : C.bear, LineStyle.Solid, 2, pos.side === "buy" ? "多均价" : "空均价");
+        if (pos.stop !== null && draggingKind !== "stop") {
+          add(pos.stop, C.tradeSl, LineStyle.Dashed, 1, "止损");
+        }
+        if (pos.target !== null && draggingKind !== "target") {
+          add(pos.target, C.tradeTp, LineStyle.Dashed, 1, "止盈");
+        }
+      }
+      for (const o of trading.orders) {
+        if (draggingKind === "order" && draggingOrderId === o.id) continue;
+        add(
+          o.price,
+          C.tradeOrder,
+          o.kind === "limit" ? LineStyle.Dashed : LineStyle.Dotted,
+          1,
+          `${o.side === "buy" ? "买" : "卖"}${o.kind === "limit" ? "限价" : "止损"}`
+        );
       }
     }
     scheduleOverlay();
-  }, [selected, trades, selectedTradeId, scheduleOverlay]);
+  }, [trading, draggingKind, draggingOrderId, scheduleOverlay]);
+
+  useEffect(() => {
+    scheduleOverlay();
+  }, [trading, scheduleOverlay]);
 
   // Pan to selected annotation if it is outside the current viewport.
   useEffect(() => {
@@ -745,7 +1046,7 @@ export default function ChartPanel({
   return (
     <div className="chart-stage">
       <div className="chart-canvas" ref={containerRef} />
-      <div className="chart-overlay" aria-hidden="true">
+      <div className="chart-overlay">
         {overlay.separators.map((s) => (
           <div className="session-sep" key={s.key} style={{ left: `${s.x}px` }}>
             <span>{s.label}</span>
@@ -773,6 +1074,66 @@ export default function ChartPanel({
             }}
           />
         )}
+        {overlay.tradeReward && (
+          <div
+            className="band band-reward trade-band"
+            style={{
+              left: `${overlay.tradeReward.left}px`,
+              top: `${overlay.tradeReward.top}px`,
+              width: `${overlay.tradeReward.width}px`,
+              height: `${overlay.tradeReward.height}px`,
+            }}
+          />
+        )}
+        {overlay.tradeRisk && (
+          <div
+            className="band band-risk trade-band"
+            style={{
+              left: `${overlay.tradeRisk.left}px`,
+              top: `${overlay.tradeRisk.top}px`,
+              width: `${overlay.tradeRisk.width}px`,
+              height: `${overlay.tradeRisk.height}px`,
+            }}
+          />
+        )}
+        {drag && (
+          <div
+            className="trade-line-guide"
+            style={{
+              top: `${drag.y}px`,
+              background: drag.kind === "stop" ? C.tradeSl : drag.kind === "target" ? C.tradeTp : C.tradeOrder,
+            }}
+          />
+        )}
+        {overlay.tradeLines.map((line) => (
+          <div
+            key={line.key}
+            className={`trade-line-tag tone-${line.tone} ${line.draggable ? "draggable" : ""} ${
+              drag?.key === line.key ? "dragging" : ""
+            }`}
+            style={{ top: `${line.top}px` }}
+            onPointerDown={line.draggable ? (e) => startLineDrag(e, line) : undefined}
+            title={line.draggable ? "按住拖动可调整价格，松开生效" : undefined}
+          >
+            <span className="tl-label">{line.label}</span>
+            {line.sub && <span className="tl-sub">{line.sub}</span>}
+            {line.kind === "order" && line.orderId && (
+              <button
+                type="button"
+                className="tl-cancel"
+                aria-label="取消挂单"
+                title="取消挂单"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCancelOrder(line.orderId as string);
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+        ))}
       </div>
       {hover && (
         <div className="chart-tooltip" style={hoverStyle}>
@@ -800,8 +1161,8 @@ export default function ChartPanel({
       <div className="chart-hint">
         <span className="hint-dot" />
         {replayActive
-          ? "回放中：点击任意 K 线切换回放起点；用回放栏「做多 / 做空」模拟开仓并设止损止盈；空格播放/暂停，Esc 退出"
-          : "点击 K 线查看 OHLC 并选择信号 K 线，也可从该根开始回放；点击标注标记进入审核"}
+          ? "回放中：点击任意 K 线切换回放起点；底部 BUY/SELL 市价开仓，拖动图中止损 / 止盈 / 挂单线改价；空格播放/暂停，Esc 退出"
+          : "点击 K 线查看 OHLC 并选择信号 K 线，也可从该根开始回放；点击标注标记进入审核；底部「模拟交易」可随时开始模拟下单"}
         {compactSession ? " · 时段连续视图（已压缩非所选时段空白，刻度为真实北京时间）" : ""}
       </div>
     </div>
