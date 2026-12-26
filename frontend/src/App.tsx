@@ -6,6 +6,7 @@ import NewAnnotationModal from "./components/NewAnnotationModal";
 import ReplayBar from "./components/ReplayBar";
 import StatsPanel from "./components/StatsPanel";
 import RulesPanel from "./components/RulesPanel";
+import ContextPanel from "./components/ContextPanel";
 import {
   AlertIcon,
   BookIcon,
@@ -42,7 +43,7 @@ import type {
   Workbench,
 } from "./types";
 
-type Tab = "queue" | "stats" | "rules";
+type Tab = "queue" | "stats" | "context" | "rules";
 type Banner = { type: "error" | "info"; message: string } | null;
 type Toast = { type: "success" | "error" | "info"; message: string } | null;
 
@@ -1083,6 +1084,9 @@ function App() {
               <button className={`side-tab ${tab === "stats" ? "active" : ""}`} onClick={() => setTab("stats")} role="tab" aria-selected={tab === "stats"}>
                 复盘统计
               </button>
+              <button className={`side-tab ${tab === "context" ? "active" : ""}`} onClick={() => setTab("context")} role="tab" aria-selected={tab === "context"}>
+                框架复盘
+              </button>
               <button className={`side-tab ${tab === "rules" ? "active" : ""}`} onClick={() => setTab("rules")} role="tab" aria-selected={tab === "rules"}>
                 规则说明
               </button>
@@ -1110,6 +1114,7 @@ function App() {
                   />
                 ))}
               {tab === "stats" && stats && <StatsPanel stats={stats} />}
+              {tab === "context" && <ContextPanel ctx={wb.context_v2} version={wb.config.analyzer_version} />}
               {tab === "rules" && <RulesPanel config={wb.config} />}
             </div>
           </aside>
@@ -1133,10 +1138,10 @@ function App() {
               {summary.intraday_gap_count > 0 ? ` · 盘内缺口 ${summary.intraday_gap_count}` : ""}
             </>
           ) : (
-            "pa_analyzer_port_v1 · 本地运行 · 行情数据与密钥不入 Git"
+            "pa_analyzer_v2.0 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.6.2</span>
+        <span className="footer-right">Gold Brooks Workbench v0.7.0</span>
       </footer>
 
       <NewAnnotationModal

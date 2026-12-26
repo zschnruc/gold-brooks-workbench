@@ -7,9 +7,8 @@ from typing import Any
 
 from ..config import Settings
 from .legacy_analyzer import AnalysisResult, SetupEvent
+from .pa_v2_adapter import ANALYZER_VERSION
 from .sessions import display_time, parse_iso_utc
-
-ANALYZER_VERSION = "pa_analyzer_port_v1"
 ALLOWED_DIRECTIONS = {"long", "short"}
 MANUAL_SETUP_CODES = {
     "H1", "H2", "H3", "H4",
@@ -315,7 +314,20 @@ def generate_rule_annotations(
             continue
 
         direction = event.direction
-        if event.kind == "wedge":
+        has_v2_prices = (
+            event.entry_trigger is not None
+            and event.stop_price is not None
+            and event.target_1 is not None
+            and event.target_2 is not None
+        )
+        if has_v2_prices:
+            # v2.0 framework already resolved the entry/stop/targets from its
+            # causal pullback state machine / wedge trigger levels.
+            trigger = round_price(event.entry_trigger)
+            stop = round_price(event.stop_price)
+            target_1 = round_price(event.target_1)
+            target_2 = round_price(event.target_2)
+        elif event.kind == "wedge":
             if not event.wedge_points:
                 continue
             third_price = event.wedge_points[-1].price
@@ -325,6 +337,12 @@ def generate_rule_annotations(
             else:
                 trigger = round_price(sig["low"] - tick)
                 stop = round_price(max(third_price, sig["high"]) + tick)
+            risk = abs(trigger - stop)
+            if risk < tick - 1e-9:
+                continue
+            sign = _sign(direction)
+            target_1 = round_price(trigger + sign * risk * settings.target_r)
+            target_2 = round_price(trigger + sign * risk * settings.target2_r)
         else:
             if direction == "long":
                 trigger = round_price(sig["high"] + tick)
@@ -332,13 +350,12 @@ def generate_rule_annotations(
             else:
                 trigger = round_price(sig["low"] - tick)
                 stop = round_price(sig["high"] + tick)
-
-        risk = abs(trigger - stop)
-        if risk < tick - 1e-9:
-            continue
-        sign = _sign(direction)
-        target_1 = round_price(trigger + sign * risk * settings.target_r)
-        target_2 = round_price(trigger + sign * risk * settings.target2_r)
+            risk = abs(trigger - stop)
+            if risk < tick - 1e-9:
+                continue
+            sign = _sign(direction)
+            target_1 = round_price(trigger + sign * risk * settings.target_r)
+            target_2 = round_price(trigger + sign * risk * settings.target2_r)
         try:
             validate_price_logic(direction, trigger, stop, target_1, target_2)
         except AnnotationValidationError:
@@ -354,7 +371,10 @@ def generate_rule_annotations(
             entry_valid_bars=settings.entry_valid_bars,
             horizon_bars=settings.horizon_bars,
         )
-        rationale, invalidation = _build_rationale(event, bars, direction, trigger, stop, tick)
+        if event.rationale and event.invalidation:
+            rationale, invalidation = event.rationale, event.invalidation
+        else:
+            rationale, invalidation = _build_rationale(event, bars, direction, trigger, stop, tick)
         key = _make_key(event.kind, sig["ts"], event.setup_code, direction)
         if key in seen_keys:
             continue

@@ -6,12 +6,12 @@ interface Props {
 }
 
 const RULE_ROWS = [
-  ["1", "K 线分类", "body/range ≥ 0.45 记趋势 K（收涨 Bull Trend / 收跌 Bear Trend），< 0.25 记 Doji，其余为 Trading Range。"],
-  ["2", "EMA20 背景", "收盘价 > EMA20 为多头背景，< EMA20 为空头背景；EMA20 用 ewm(span=20, adjust=False) 等价公式。"],
-  ["3", "H/L 计数", "多头背景下，从新高重置计数；回调后高点突破前一根高点记 H1、H2…；空头背景镜像记 L1、L2…。"],
-  ["4", "摆动点", "左右各 3 根 K 线的局部最高/最低点；需要右侧 3 根收盘后才算确认。"],
-  ["5", "楔形", "连续 3 个摆动低点依次降低且跨度 < 40 根 → 楔形底；连续 3 个摆动高点依次升高 → 楔形顶。"],
-  ["6", "市场周期", "最近 15 根中收盘价在 EMA20 上方 ≥ 11 根为多头趋势，≤ 4 根为空头趋势，其余为震荡。"],
+  ["1", "K 线分类", "body/range ≥ 0.50 且收盘位于区间上 30% 为 Bull Trend Bar；对称空头为 Bear Trend Bar；body/range ≤ 0.25 为 Doji，其余为区间 K。"],
+  ["2", "两层背景", "Always In（Long/Short/Neutral）由因果摆动结构 HH/HL/LH/LL + EMA20 + 区间过滤逐根推导；更高周期趋势用 EMA50 斜率代理，二者分离。"],
+  ["3", "H/L 点数入场", "v2.0 因果状态机：背景 + 回调腿 + 尝试计数（H1–H4 / L1–L4），含前主要摆动失效、连续强反向 K 失效与二次入场标记；直接给出入场/止损/1R·2R 目标。"],
+  ["4", "因果摆动点", "左右各 3 根分形，confirm_index = i+3，需 ATR 显著性 0.30 与最小间隔去重；只在确认后才进入结构推导，无未来函数。"],
+  ["5", "三推楔形", "前置趋势 + 3 个递升/递降摆动 + 动量衰减 + 收敛 + 反转确认；强趋势中标记为 minor_reversal，未确认时仅作 forming 结构展示。"],
+  ["6", "区间 / 情景", "交易区间由重叠率、ATR 宽度、EMA 斜率与失败突破判定；进一步输出日类型、关键位/磁点、形态、情景概率与执行方式（详见「框架复盘」）。"],
 ];
 
 export default function RulesPanel({ config }: Props) {
@@ -28,9 +28,9 @@ export default function RulesPanel({ config }: Props) {
       <div className="rule-source-card">
         <BookIcon size={17} />
         <p>
-          本工作台的 H/L、摆动点、楔形与市场周期，直接移植自
-          <code>pa_analyzer.py</code> 的 <code>AlBrooksPAAnalyzer</code>。原始阈值与计数顺序保持不变；
-          仅补充了 5 分钟黄金所需的入场、止损、目标与触发模拟。
+          本工作台直接运行更新后的 <code>pa_analyzer.py v2.0</code>（<code>AlBrooksPAAnalyzer</code>）作为分析引擎：
+          「背景 → 结构 → 信号 → 入场/止损/目标 → 情景概率」完整流水线，因果无未来函数；
+          仅补充 5 分钟黄金的本地数据接入、人工审核与触发模拟。
         </p>
       </div>
 
@@ -50,11 +50,11 @@ export default function RulesPanel({ config }: Props) {
         <h4>标注与计划交易</h4>
         <ul>
           <li>
-            <b>H/L 标注：</b>原始 <code>h_setup[i]</code> 落第 i 根（突破前高那根）；信号 K 线取 i−1，入场触发 = 信号高点 +{" "}
-            {config.tick_size}，止损 = 信号低点 − {config.tick_size}（空头镜像）。
+            <b>H/L 标注：</b>直接采用 v2.0 状态机输出的入场触发、止损与 1R / 2R 目标（止损结合回调极值与主要摆动失效位），
+            {config.tick_size} 报价精度。
           </li>
           <li>
-            <b>楔形标注：</b>第三推后再等 3 根确认，信号 K 线取确认 K 线；止损放在楔形极值之外。
+            <b>楔形标注：</b>v2.0 三推楔形需动量衰减、收敛与反转确认才生成标注；形成中的楔形仅作图表结构展示。
           </li>
           <li>
             <b>目标：</b>T1 = {config.target_r}R，T2 = {config.target2_r}R；风险距离 = |触发价 − 止损价|。

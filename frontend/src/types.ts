@@ -27,6 +27,11 @@ export interface Bar {
   close: number;
   is_complete: boolean;
   ema20: number | null;
+  ema50?: number | null;
+  atr?: number | null;
+  body_pct?: number | null;
+  close_pos?: number | null;
+  always_in?: string | null;
   bar_type: string | null;
   bar_type_zh: string | null;
   market_cycle: string | null;
@@ -46,6 +51,27 @@ export interface Wedge {
   third_index: number;
   confirmed_index: number;
   confirmed_ts: string;
+  status?: string | null;
+  severity?: string | null;
+  trigger_level?: number | null;
+  invalidation?: number | null;
+  type_label?: string | null;
+}
+
+export interface ContextV2 {
+  version?: string;
+  market_cycle?: string;
+  higher_tf_trend?: { state?: string; source?: string; reason?: string; detail?: string; ema50_slope_atr?: number };
+  always_in?: { state?: string; since_date?: string; bars_in_state?: number; reason?: string; trading_range_filter?: boolean };
+  day_type?: { type?: string; confidence?: number; session_date?: string; mode?: string; spike_atr?: number; net_move_atr?: number; overlap_ratio?: number };
+  trading_range?: { is_trading_range?: boolean; range_high?: number; range_low?: number; width_atr?: number; style?: string; failed_breakouts?: number; limit_order_bias?: boolean };
+  key_levels?: Array<{ price: number; types: string[]; side: string; strength: number; touches: number }>;
+  patterns?: Array<{ name: string; status?: string; direction?: string; risk_level?: string }>;
+  scenarios?: Array<{ case: string; probability: number; thesis: string; trigger: string; invalid: string; target?: number }>;
+  execution_style?: { style?: string; reason?: string; warnings?: string[] };
+  warnings?: string[];
+  heuristic_note?: string;
+  report_text?: string;
 }
 
 export interface Annotation {
@@ -169,6 +195,7 @@ export interface Workbench {
   annotations: Annotation[];
   stats: Stats;
   config: PublicConfig;
+  context_v2?: ContextV2;
   sessions: SessionMeta[];
   ingest?: {
     source: string;

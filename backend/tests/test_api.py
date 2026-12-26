@@ -18,7 +18,12 @@ def test_empty_then_demo_workbench(client):
     assert "ai" not in wb
     assert any(a["setup_code"].startswith("H") for a in wb["annotations"])
     assert any(a["setup_code"].startswith("L") for a in wb["annotations"])
-    assert any(a["setup_code"].startswith("WEDGE") for a in wb["annotations"])
+    assert wb["config"]["analyzer_version"] == "pa_analyzer_v2.0"
+    assert wb["summary"]["analyzer_version"] == "pa_analyzer_v2.0"
+    assert len(wb["wedges"]) > 0  # v2.0 causal wedges (forming/confirmed)
+    assert wb["context_v2"]["version"] == "2.0"
+    assert "always_in" in wb["context_v2"] and "scenarios" in wb["context_v2"]
+    assert "report_text" in wb["context_v2"]
     assert "ema20" in wb["bars"][0]
     assert all("gold_session" in b for b in wb["bars"])
     assert {b["gold_session"] for b in wb["bars"]} >= {"asian", "european", "us"}

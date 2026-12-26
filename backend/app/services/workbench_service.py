@@ -18,7 +18,8 @@ from .annotation_engine import (
 )
 from .data_service import NormalizedData, bar_to_db_row, hash_bars, normalize_raw_rows
 from .demo_data import generate_demo_raw_rows
-from .legacy_analyzer import ANALYZER_VERSION, AnalysisResult, Bar, analyze_bars
+from .legacy_analyzer import AnalysisResult, Bar
+from .pa_v2_adapter import ANALYZER_VERSION, analyze_bars_v2
 from .sessions import compute_gaps, gold_session_for, gold_session_meta, iso_utc, parse_iso_utc, session_date_for
 from .stats import compute_stats
 
@@ -78,7 +79,7 @@ def _complete_bars(all_bars: list[Bar]) -> list[Bar]:
 def _analysis_from_db(conn: sqlite3.Connection, settings: Settings) -> tuple[list[Bar], AnalysisResult]:
     all_bars = _load_all_bars(conn, settings)
     complete = _complete_bars(all_bars)
-    return all_bars, analyze_bars(complete)
+    return all_bars, analyze_bars_v2(complete, settings)
 
 
 # ---------------------------------------------------------------------------
@@ -192,7 +193,7 @@ def ingest_raw_rows(
             )
 
             complete = _complete_bars(normalized.bars)
-            analysis = analyze_bars(complete)
+            analysis = analyze_bars_v2(complete, settings)
             generated = generate_rule_annotations(analysis, normalized.display_sessions, settings, normalized.data_hash)
             _upsert_auto_annotations(conn, generated, settings)
     finally:
@@ -261,6 +262,7 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
                 "annotations": [],
                 "stats": compute_stats([]),
                 "config": _public_config(settings),
+                "context_v2": {},
                 "sessions": [],
             }
 
@@ -279,7 +281,7 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
         display_bars = [b for b in all_bars if b.session_date in display_set]
 
         complete = _complete_bars(all_bars)
-        analysis = analyze_bars(complete)
+        analysis = analyze_bars_v2(complete, settings)
         enriched_by_ts = {b["ts"]: b for b in analysis.bars}
 
         bars_out: list[dict[str, Any]] = []
@@ -296,9 +298,14 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
                     "close": round(b.close, 2),
                     "is_complete": b.is_complete,
                     "ema20": round(enr["ema20"], 4) if enr else None,
+                    "ema50": round(enr["ema50"], 4) if enr else None,
+                    "atr": round(enr["atr"], 4) if enr else None,
+                    "body_pct": round(enr["body_pct"], 4) if enr else None,
+                    "close_pos": round(enr["close_pos"], 4) if enr else None,
                     "bar_type": enr["bar_type"] if enr else None,
                     "bar_type_zh": enr["bar_type_zh"] if enr else None,
                     "market_cycle": enr["market_cycle"] if enr else None,
+                    "always_in": enr.get("always_in") if enr else None,
                     "gold_session": gold_session_for(b.ts_utc),
                 }
             )
@@ -408,6 +415,7 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
             "annotations": annotations,
             "stats": compute_stats(annotations),
             "config": _public_config(settings),
+            "context_v2": getattr(analysis, "context_v2", {}),
             "sessions": session_meta,
         }
     finally:
@@ -446,7 +454,7 @@ def _public_annotation(d: dict[str, Any]) -> dict[str, Any]:
 def _find_complete_bars_and_analysis(conn: sqlite3.Connection, settings: Settings) -> tuple[list[Bar], AnalysisResult]:
     all_bars = _load_all_bars(conn, settings)
     complete = _complete_bars(all_bars)
-    return complete, analyze_bars(complete)
+    return complete, analyze_bars_v2(complete, settings)
 
 
 def get_annotation(annotation_id: int, settings: Settings | None = None) -> dict[str, Any]:

@@ -46,6 +46,11 @@ class WedgePattern:
     third_index: int
     confirmed_index: int
     first_index: int
+    status: str | None = None
+    severity: str | None = None
+    trigger_level: float | None = None
+    invalidation: float | None = None
+    type_label: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -54,6 +59,11 @@ class WedgePattern:
             "points": [p.to_dict() for p in self.points],
             "third_index": self.third_index,
             "confirmed_index": self.confirmed_index,
+            "status": self.status,
+            "severity": self.severity,
+            "trigger_level": self.trigger_level,
+            "invalidation": self.invalidation,
+            "type_label": self.type_label,
         }
 
 
@@ -66,6 +76,12 @@ class SetupEvent:
     event_index: int
     confirm_index: int
     wedge_points: list[SwingPoint] | None = None
+    entry_trigger: float | None = None
+    stop_price: float | None = None
+    target_1: float | None = None
+    target_2: float | None = None
+    invalidation: str | None = None
+    rationale: str | None = None
 
 
 @dataclass
