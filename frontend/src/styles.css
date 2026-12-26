@@ -2170,10 +2170,10 @@ code {
   font-variant-numeric: tabular-nums;
 }
 .kpi-value.up {
-  color: var(--bear) !important;
+  color: var(--bull) !important;
 }
 .kpi-value.down {
-  color: var(--bull) !important;
+  color: var(--bear) !important;
 }
 .kpi-sub {
   font-size: 9.5px;
@@ -2653,6 +2653,386 @@ code {
   margin-top: 15px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
+}
+
+/* ------------------------------------------------------------------ */
+/* Replay paper trading                                                */
+/* ------------------------------------------------------------------ */
+.replay-trade-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.replay-trade-btn {
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--bull-line);
+  background: var(--bull-soft);
+  color: var(--bull);
+  font-size: 10.5px;
+  font-weight: 750;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+}
+.replay-trade-btn.short {
+  border-color: var(--bear-line);
+  background: var(--bear-soft);
+  color: var(--bear);
+}
+.replay-trade-btn:hover:not(:disabled) {
+  filter: brightness(0.97);
+  border-color: currentColor;
+}
+.replay-trade-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.replay-trade-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.replay-trade-pnl {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid var(--line);
+  font-size: 10.5px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.replay-trade-pnl.up {
+  color: var(--bull);
+}
+.replay-trade-pnl.down {
+  color: var(--bear);
+}
+.legend-dot.trade {
+  background: linear-gradient(135deg, var(--bull) 50%, var(--bear) 50%);
+}
+.btn-bull {
+  background: var(--bull);
+  color: #fffdf8;
+  box-shadow: 0 4px 12px rgba(201, 75, 60, 0.18);
+}
+.btn-bull:hover:not(:disabled) {
+  background: #b64133;
+}
+.btn-bear {
+  background: var(--bear);
+  color: #fffdf8;
+  box-shadow: 0 4px 12px rgba(31, 138, 112, 0.18);
+}
+.btn-bear:hover:not(:disabled) {
+  background: #18765f;
+}
+.rr-quick {
+  display: flex;
+  gap: 4px;
+}
+.rr-quick button {
+  flex: 1;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.rr-quick button:hover {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+  color: var(--gold-deep);
+}
+.trade-bracket-hint {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.trade-bracket-hint b {
+  color: var(--ink);
+  font-weight: 750;
+}
+
+/* Trade panel */
+.trade-panel {
+  padding: 12px 13px 20px;
+}
+.panel-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.danger-text {
+  color: var(--bull) !important;
+}
+.trade-empty {
+  margin-top: 14px;
+  padding: 22px 16px;
+  border-radius: 13px;
+  border: 1px dashed var(--line-strong);
+  background: var(--surface-2);
+  text-align: center;
+}
+.trade-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--gold-soft);
+  color: var(--gold-deep);
+  margin-bottom: 8px;
+}
+.trade-empty h4 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 750;
+}
+.trade-empty p {
+  margin: 0 auto;
+  max-width: 280px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+.trade-empty p strong {
+  color: var(--ink-2);
+}
+.trade-empty-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.trade-kpis {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+.trade-split {
+  margin-top: 16px;
+}
+.trade-split-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+.trade-split-card {
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: #fffdf9;
+}
+.trade-split-card.long {
+  border-left: 3px solid var(--bull);
+}
+.trade-split-card.short {
+  border-left: 3px solid var(--bear);
+}
+.split-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.split-title.long,
+.trade-split-card.long .split-title {
+  color: var(--bull);
+}
+.trade-split-card.short .split-title {
+  color: var(--bear);
+}
+.split-title b {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.split-title b.up {
+  color: var(--bull);
+}
+.split-title b.down {
+  color: var(--bear);
+}
+.split-meta {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.trade-list-section {
+  margin-top: 16px;
+}
+.trade-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 8px;
+}
+.trade-row {
+  position: relative;
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: #fffdf9;
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.trade-row:hover {
+  border-color: var(--line-strong);
+}
+.trade-row.selected {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(178, 134, 59, 0.14);
+}
+.trade-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+}
+.trade-dir-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fffdf8;
+}
+.trade-dir-tag.long {
+  background: var(--bull);
+}
+.trade-dir-tag.short {
+  background: var(--bear);
+}
+.trade-row-time {
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.trade-row-session {
+  color: var(--muted-2);
+  font-size: 10px;
+}
+.trade-row-status {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 650;
+}
+.trade-row-status.win {
+  background: var(--bull-soft);
+  color: var(--bull);
+}
+.trade-row-status.loss {
+  background: var(--bear-soft);
+  color: var(--bear);
+}
+.trade-row-status.open {
+  background: var(--gold-soft);
+  color: var(--gold-deep);
+}
+.trade-row-del {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-2);
+}
+.trade-row-del:hover {
+  background: var(--bull-soft);
+  color: var(--bull);
+}
+.trade-row-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.trade-row-grid b {
+  color: var(--ink-2);
+  font-weight: 700;
+  margin-left: 2px;
+}
+.trade-row-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  font-size: 10px;
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
+.trade-row-pnl {
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.trade-row-pnl.up {
+  color: var(--bull);
+}
+.trade-row-pnl.down {
+  color: var(--bear);
+}
+.trade-row-pnl em {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-left: 4px;
+}
+.trade-row-close {
+  margin-top: 7px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-deep);
+  font-size: 10px;
+  font-weight: 700;
+}
+.trade-row-close:hover {
+  background: #efdfc1;
+}
+.trade-row-note {
+  margin-top: 5px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.trade-note {
+  margin-top: 14px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--muted);
 }
 
 /* ------------------------------------------------------------------ */

@@ -4,6 +4,8 @@ import QueuePanel, { sortAnnotations } from "./components/QueuePanel";
 import AnnotationDetail from "./components/AnnotationDetail";
 import NewAnnotationModal from "./components/NewAnnotationModal";
 import ReplayBar from "./components/ReplayBar";
+import TradeModal, { type NewTradePayload } from "./components/TradeModal";
+import TradePanel from "./components/TradePanel";
 import StatsPanel from "./components/StatsPanel";
 import RulesPanel from "./components/RulesPanel";
 import ContextPanel from "./components/ContextPanel";
@@ -31,6 +33,14 @@ import {
   sessionLabel,
   setupShort,
 } from "./lib/format";
+import {
+  evaluateTrades,
+  loadTradeOrders,
+  makeTradeId,
+  saveTradeOrders,
+  type ReplayTradeOrder,
+  type TradeDirection,
+} from "./lib/replayTrade";
 import type {
   Annotation,
   Bar,
@@ -43,7 +53,7 @@ import type {
   Workbench,
 } from "./types";
 
-type Tab = "queue" | "stats" | "context" | "rules";
+type Tab = "queue" | "trades" | "stats" | "context" | "rules";
 type Banner = { type: "error" | "info"; message: string } | null;
 type Toast = { type: "success" | "error" | "info"; message: string } | null;
 
@@ -249,6 +259,10 @@ function App() {
   const [clickedBar, setClickedBar] = useState<Bar | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalBar, setModalBar] = useState<Bar | null>(null);
+  const [tradeOrders, setTradeOrders] = useState<ReplayTradeOrder[]>(loadTradeOrders);
+  const [tradeModalOpen, setTradeModalOpen] = useState(false);
+  const [tradeModalDir, setTradeModalDir] = useState<TradeDirection>("long");
+  const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const [demoLoading, setDemoLoading] = useState(false);
@@ -259,6 +273,10 @@ function App() {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     if (t) toastTimer.current = window.setTimeout(() => setToast(null), t.type === "error" ? 6000 : 3400);
   }, []);
+
+  useEffect(() => {
+    saveTradeOrders(tradeOrders);
+  }, [tradeOrders]);
 
   const reloadWorkbench = useCallback(async (keepSelected?: number | null) => {
     const data = await api.workbench();
@@ -500,6 +518,18 @@ function App() {
     [sessionWedges, replayActive, replayCutoff]
   );
 
+  // Practice trades are evaluated deterministically against the bars visible
+  // up to the current replay head (or all bars when not replaying).
+  const tradeEval = useMemo(
+    () =>
+      evaluateTrades(
+        tradeOrders,
+        sessionBars,
+        replayActive ? replayCursor : Math.max(0, sessionBars.length - 1)
+      ),
+    [tradeOrders, sessionBars, replayActive, replayCursor]
+  );
+
   const setupOptions = useMemo(() => {
     const set = new Set<string>();
     annotations.forEach((a) => set.add(a.setup_code));
@@ -619,6 +649,58 @@ function App() {
     setReplayIndex(0);
   }, []);
 
+  const openTradeModal = useCallback((direction: TradeDirection) => {
+    setReplayPlaying(false);
+    setTradeModalDir(direction);
+    setTradeModalOpen(true);
+  }, []);
+
+  const placeTrade = useCallback(
+    (payload: NewTradePayload) => {
+      const order: ReplayTradeOrder = {
+        ...payload,
+        id: makeTradeId(),
+        created_at: new Date().toISOString(),
+        manual_exit: null,
+      };
+      setTradeOrders((prev) => [...prev, order]);
+      setTradeModalOpen(false);
+      setSelectedTradeId(order.id);
+      setTab("trades");
+      showToast({
+        type: "success",
+        message: `已模拟${payload.direction === "long" ? "做多" : "做空"} @ ${payload.entry_price.toFixed(2)}，止损 ${payload.stop_price.toFixed(2)} / 止盈 ${payload.target_price.toFixed(2)}`,
+      });
+    },
+    [showToast]
+  );
+
+  const manualCloseTrade = useCallback(
+    (tradeId: string) => {
+      const bar = replayBars[replayBars.length - 1] ?? sessionBars[replayCursor];
+      if (!bar) return;
+      setReplayPlaying(false);
+      setTradeOrders((prev) =>
+        prev.map((o) =>
+          o.id === tradeId ? { ...o, manual_exit: { bar_ts: bar.ts, price: bar.close } } : o
+        )
+      );
+      showToast({ type: "success", message: `已按 ${bar.close.toFixed(2)} 手动平仓` });
+    },
+    [replayBars, sessionBars, replayCursor, showToast]
+  );
+
+  const deleteTrade = useCallback((tradeId: string) => {
+    setTradeOrders((prev) => prev.filter((o) => o.id !== tradeId));
+    setSelectedTradeId((cur) => (cur === tradeId ? null : cur));
+  }, []);
+
+  const clearTrades = useCallback(() => {
+    setTradeOrders([]);
+    setSelectedTradeId(null);
+    showToast({ type: "info", message: "已清空全部模拟交易" });
+  }, [showToast]);
+
   const stepReplay = useCallback(
     (delta: number) => {
       setReplayPlaying(false);
@@ -645,7 +727,7 @@ function App() {
   }, [replayPlaying, replayCursor, sessionBars.length]);
 
   useEffect(() => {
-    if (!replayActive || modalOpen) return;
+    if (!replayActive || modalOpen || tradeModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (
@@ -669,7 +751,7 @@ function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [replayActive, modalOpen, stepReplay, toggleReplayPlay, exitReplay]);
+  }, [replayActive, modalOpen, tradeModalOpen, stepReplay, toggleReplayPlay, exitReplay]);
 
   const resetFilters = () => {
     handleSessionChange("all");
@@ -1024,6 +1106,8 @@ function App() {
                 wedges={replayWedges}
                 annotations={visibleAnnotations}
                 selected={selected}
+                trades={tradeEval.trades}
+                selectedTradeId={selectedTradeId}
                 showEma={showEma}
                 showSwings={showSwings}
                 showWedges={showWedges}
@@ -1043,6 +1127,7 @@ function App() {
                 currentBar={replayBars[replayBars.length - 1] ?? null}
                 prevBar={replayBars.length > 1 ? replayBars[replayBars.length - 2] : null}
                 clickedBar={clickedBar}
+                tradeSummary={tradeEval.summary}
                 onStart={startReplay}
                 onStartFromBar={startReplayFromClicked}
                 onExit={exitReplay}
@@ -1050,6 +1135,7 @@ function App() {
                 onStep={stepReplay}
                 onSeek={seekReplay}
                 onSpeed={setReplaySpeed}
+                onOpenTrade={openTradeModal}
               />
 
               <div className="chart-footer">
@@ -1059,6 +1145,9 @@ function App() {
                   <span className="legend-item"><i className="legend-dot rejected" /> 已驳回 / 过期</span>
                   <span className="legend-item"><i className="legend-line gold" /> EMA20</span>
                   <span className="legend-item"><i className="legend-line dashed" /> 楔形连接</span>
+                  {tradeEval.summary.total > 0 && (
+                    <span className="legend-item"><i className="legend-dot trade" /> 模拟多/空</span>
+                  )}
                 </div>
                 <div className="chart-footer-right">
                   {clickedBar ? (
@@ -1080,6 +1169,10 @@ function App() {
               <button className={`side-tab ${tab === "queue" ? "active" : ""}`} onClick={() => setTab("queue")} role="tab" aria-selected={tab === "queue"}>
                 审核队列
                 <span className="tab-count">{pendingAll.length}</span>
+              </button>
+              <button className={`side-tab ${tab === "trades" ? "active" : ""}`} onClick={() => setTab("trades")} role="tab" aria-selected={tab === "trades"}>
+                模拟交易
+                {tradeEval.summary.total > 0 && <span className="tab-count">{tradeEval.summary.total}</span>}
               </button>
               <button className={`side-tab ${tab === "stats" ? "active" : ""}`} onClick={() => setTab("stats")} role="tab" aria-selected={tab === "stats"}>
                 复盘统计
@@ -1113,6 +1206,19 @@ function App() {
                     onNewAnnotation={openNewModal}
                   />
                 ))}
+              {tab === "trades" && (
+                <TradePanel
+                  trades={tradeEval.trades}
+                  summary={tradeEval.summary}
+                  replayActive={replayActive}
+                  selectedTradeId={selectedTradeId}
+                  onSelectTrade={setSelectedTradeId}
+                  onManualClose={(t) => manualCloseTrade(t.id)}
+                  onDelete={deleteTrade}
+                  onClear={clearTrades}
+                  onOpenTrade={openTradeModal}
+                />
+              )}
               {tab === "stats" && stats && <StatsPanel stats={stats} />}
               {tab === "context" && <ContextPanel ctx={wb.context_v2} version={wb.config.analyzer_version} />}
               {tab === "rules" && <RulesPanel config={wb.config} />}
@@ -1141,8 +1247,16 @@ function App() {
             "pa_analyzer_v2.0 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.7.0</span>
+        <span className="footer-right">Gold Brooks Workbench v0.8.0</span>
       </footer>
+
+      <TradeModal
+        open={tradeModalOpen}
+        bar={replayBars[replayBars.length - 1] ?? null}
+        initialDirection={tradeModalDir}
+        onClose={() => setTradeModalOpen(false)}
+        onSubmit={placeTrade}
+      />
 
       <NewAnnotationModal
         open={modalOpen}

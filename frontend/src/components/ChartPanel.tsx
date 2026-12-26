@@ -15,6 +15,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 
+import type { ReplayTrade } from "../lib/replayTrade";
 import type { Annotation, Bar, SwingPoint, Wedge } from "../types";
 import {
   barTimeSec,
@@ -62,6 +63,9 @@ interface Props {
   wedges: Wedge[];
   annotations: Annotation[];
   selected: Annotation | null;
+  /** Practice trades evaluated at the current replay cursor. */
+  trades: ReplayTrade[];
+  selectedTradeId: string | null;
   showEma: boolean;
   showSwings: boolean;
   showWedges: boolean;
@@ -108,6 +112,8 @@ export default function ChartPanel({
   wedges,
   annotations,
   selected,
+  trades,
+  selectedTradeId,
   showEma,
   showSwings,
   showWedges,
@@ -547,6 +553,38 @@ export default function ChartPanel({
       }
     }
 
+    // Practice trade entries and exits (with realized R on the exit marker).
+    for (const t of trades) {
+      if (t.status === "pending") continue;
+      const isSel = selectedTradeId === t.id;
+      const compact = denseView && !isSel;
+      const entryPlot = timeMap.toPlot(barTimeSec(t.entry_bar_ts));
+      if (entryPlot !== null) {
+        markers.push({
+          time: entryPlot,
+          position: t.direction === "long" ? "belowBar" : "aboveBar",
+          shape: t.direction === "long" ? "arrowUp" : "arrowDown",
+          color: t.direction === "long" ? C.bull : C.bear,
+          text: compact ? "" : `${isSel ? "● " : ""}${t.direction === "long" ? "多" : "空"} ${fmtPlainPrice(t.entry_price)}`,
+          size: isSel ? 1.4 : 1.0,
+        });
+      }
+      if (t.exit_bar_ts) {
+        const exitPlot = timeMap.toPlot(barTimeSec(t.exit_bar_ts));
+        if (exitPlot !== null) {
+          const pnl = t.pnl_r ?? 0;
+          markers.push({
+            time: exitPlot,
+            position: t.direction === "long" ? "belowBar" : "aboveBar",
+            shape: "circle",
+            color: pnl > 0 ? C.bull : pnl < 0 ? C.bear : C.text,
+            text: compact ? "" : `${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}R`,
+            size: isSel ? 1.35 : 0.95,
+          });
+        }
+      }
+    }
+
     if (showSwings) {
       for (const p of swingHighs) {
         const plot = timeMap.toPlot(barTimeSec(p.ts));
@@ -577,7 +615,7 @@ export default function ChartPanel({
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     candle.setMarkers(markers);
     scheduleOverlay();
-  }, [annotations, selected, showSwings, swingHighs, swingLows, denseView, timeMap, scheduleOverlay]);
+  }, [annotations, selected, trades, selectedTradeId, showSwings, swingHighs, swingLows, denseView, timeMap, scheduleOverlay]);
 
   useEffect(() => {
     applyMarkers();
@@ -658,8 +696,24 @@ export default function ChartPanel({
       add(selected.entry_price, `入场 ${fmtPlainPrice(selected.entry_price)}`, C.ink, LineStyle.Solid, 2);
     }
     add(selected.stop_price, `止损 ${fmtPlainPrice(selected.stop_price)}`, "#8C8578", LineStyle.Dashed, 1);
+
+    // Price lines for open practice trades (and the selected trade if any).
+    const openTrades = trades.filter((t) => t.status === "open").slice(-3);
+    const shownTrades = selectedTradeId
+      ? [...openTrades.filter((t) => t.id !== selectedTradeId), ...trades.filter((t) => t.id === selectedTradeId && t.status !== "pending")]
+      : openTrades;
+    for (const t of shownTrades) {
+      const tag = t.direction === "long" ? "多" : "空";
+      const tColor = t.direction === "long" ? C.bull : C.bear;
+      add(t.entry_price, `${tag}入 ${fmtPlainPrice(t.entry_price)}`, tColor, LineStyle.Solid, 2);
+      add(t.stop_price, `${tag}损 ${fmtPlainPrice(t.stop_price)}`, "#8C8578", LineStyle.Dashed, 1);
+      add(t.target_price, `${tag}盈 ${fmtPlainPrice(t.target_price)}`, C.blue, LineStyle.Dashed, 1);
+      if (t.exit_price !== null) {
+        add(t.exit_price, `${tag}出 ${fmtPlainPrice(t.exit_price)}`, (t.pnl_r ?? 0) >= 0 ? C.bull : C.bear, LineStyle.Dotted, 1);
+      }
+    }
     scheduleOverlay();
-  }, [selected, scheduleOverlay]);
+  }, [selected, trades, selectedTradeId, scheduleOverlay]);
 
   // Pan to selected annotation if it is outside the current viewport.
   useEffect(() => {
@@ -746,7 +800,7 @@ export default function ChartPanel({
       <div className="chart-hint">
         <span className="hint-dot" />
         {replayActive
-          ? "回放中：点击任意 K 线即从该根开始逐根回放，保留此前所有 K 线；空格播放/暂停，Esc 退出"
+          ? "回放中：点击任意 K 线切换回放起点；用回放栏「做多 / 做空」模拟开仓并设止损止盈；空格播放/暂停，Esc 退出"
           : "点击 K 线查看 OHLC 并选择信号 K 线，也可从该根开始回放；点击标注标记进入审核"}
         {compactSession ? " · 时段连续视图（已压缩非所选时段空白，刻度为真实北京时间）" : ""}
       </div>
