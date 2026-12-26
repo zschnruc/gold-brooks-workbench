@@ -34,8 +34,8 @@ import {
   barTimeSec,
   directionCN,
   fmtClock,
+  fmtMoney,
   fmtQty,
-  fmtUsd,
   goldSessionCN,
   fmtMonth,
   fmtMonthDay,
@@ -46,9 +46,9 @@ import {
   fmtYear,
   sessionLabel,
   setupShort,
-  statusCN,
+  signedMoney,
   signedPct,
-  signedUsd,
+  statusCN,
 } from "../lib/format";
 
 const C = {
@@ -196,6 +196,15 @@ function distToSegment(px: number, py: number, x1: number, y1: number, x2: numbe
 
 function roundPrice(v: number): number {
   return Math.round(v * 100) / 100;
+}
+
+/** Money labels follow the paper-account currency (USD for gold, CNY for CN futures). */
+function tradeMoney(n: number | null | undefined, currency: string | undefined): string {
+  return fmtMoney(n, currency === "CNY" ? "CNY" : "USD");
+}
+
+function tradeMoneySigned(n: number | null | undefined, currency: string | undefined): string {
+  return signedMoney(n, currency === "CNY" ? "CNY" : "USD");
 }
 
 export default function ChartPanel({
@@ -1075,7 +1084,7 @@ export default function ChartPanel({
             top: 0,
             price: pos.avg_price,
             label: `${pos.side === "buy" ? "多" : "空"} ${fmtQty(pos.qty)} @ ${fmtPlainPrice(pos.avg_price)}`,
-            sub: `${signedUsd(pos.unrealized_pnl)} ${signedPct(pos.unrealized_pct)}`,
+            sub: `${tradeMoneySigned(pos.unrealized_pnl, tr?.account.currency)} ${signedPct(pos.unrealized_pct)}`,
             tone: pos.side === "buy" ? "long" : "short",
             draggable: false,
           });
@@ -1090,7 +1099,7 @@ export default function ChartPanel({
               top: 0,
               price: stopPrice,
               label: `止损 ${fmtPlainPrice(stopPrice)}`,
-              sub: `风险 ${fmtUsd(Math.abs(pos.avg_price - stopPrice) * pos.qty)}`,
+              sub: `风险 ${tradeMoney(Math.abs(pos.avg_price - stopPrice) * pos.qty, tr?.account.currency)}`,
               tone: "sl",
               draggable: true,
             });
@@ -1106,7 +1115,7 @@ export default function ChartPanel({
               top: 0,
               price: targetPrice,
               label: `止盈 ${fmtPlainPrice(targetPrice)}`,
-              sub: `目标 ${fmtUsd(Math.abs(targetPrice - pos.avg_price) * pos.qty)}`,
+              sub: `目标 ${tradeMoney(Math.abs(targetPrice - pos.avg_price) * pos.qty, tr?.account.currency)}`,
               tone: "tp",
               draggable: true,
             });
@@ -1758,7 +1767,7 @@ export default function ChartPanel({
             position: f.side === "sell" ? "aboveBar" : "belowBar",
             shape: "circle",
             color: pnl > 0 ? C.bull : pnl < 0 ? C.bear : C.text,
-            text: denseView ? "" : `${label} ${signedUsd(pnl)}`,
+            text: denseView ? "" : `${label} ${tradeMoneySigned(pnl, trading.account.currency)}`,
             size: 0.95,
           });
         }
@@ -2107,7 +2116,7 @@ export default function ChartPanel({
             {hover.bar.bar_type_zh ? ` · ${hover.bar.bar_type_zh}` : ""}
           </div>
           <div className="tt-replay">
-            {replayActive ? "点击从这根开始逐根回放" : "可从底部「从这根回放」开始"}
+            {replayActive ? "回放中：点击 K 线仅作选择，需先退出回放才能重新选择起点" : "可从底部「从这根回放」开始"}
           </div>
         </div>
       )}
@@ -2116,7 +2125,7 @@ export default function ChartPanel({
         {activeTool !== "cursor"
           ? "画线中：在图表上点击放置锚点（趋势线/射线/矩形/斐波那契 2 点，平行通道 3 点，文字单击后输入），Esc 取消；完成后回光标模式，可拖动控制点修改、Delete 删除选中画线"
           : replayActive
-            ? "回放中：点击任意 K 线切换回放起点；底部 BUY/SELL 市价开仓，拖动图中止损 / 止盈 / 挂单线改价；空格播放/暂停，Esc 退出"
+            ? "回放中：点击 K 线仅选择信号 K 线（需先退出回放才能重新选择回放起点，避免误触）；底部 BUY/SELL 市价开仓，拖动图中止损 / 止盈 / 挂单线改价；空格播放/暂停，Esc 退出"
             : "点击 K 线查看 OHLC 并选择信号 K 线，也可从该根开始回放；点击标注标记进入审核；上方画线工具可手动画线（选中后可拖动控制点，Delete 删除）"}
         {compactSession ? " · 时段连续视图（已压缩非所选时段空白，刻度为真实北京时间）" : ""}
       </div>

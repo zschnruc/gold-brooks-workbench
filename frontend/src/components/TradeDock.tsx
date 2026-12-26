@@ -4,7 +4,6 @@ import {
   PAPER_INITIAL_BALANCE,
   PAPER_LEVERAGE,
   QTY_PRESETS,
-  QTY_UNIT,
   closeReasonCN,
   orderKindCN,
   round2,
@@ -22,14 +21,14 @@ import {
   type TradingResult,
 } from "../lib/replayTrading";
 import {
+  fmtMoney,
   fmtPercent,
   fmtPrice,
   fmtQty,
   fmtShort,
-  fmtUsd,
   goldSessionCN,
+  signedMoney,
   signedPct,
-  signedUsd,
 } from "../lib/format";
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from "./Icons";
 
@@ -59,6 +58,10 @@ interface Props {
   onCancelOrder: (id: string) => void;
   onResetAccount: () => void;
   notify: (type: NotifyType, message: string) => void;
+  /** Account currency: USD for spot gold, CNY for Chinese futures. */
+  currency?: "USD" | "CNY";
+  /** Quantity unit label: 盎司 (oz) for gold, 手 (lots) for futures. */
+  qtyUnit?: string;
 }
 
 const QTY_KEY = "gold-pa-ticket-qty";
@@ -256,7 +259,11 @@ export default function TradeDock({
   onCancelOrder,
   onResetAccount,
   notify,
+  currency = "USD",
+  qtyUnit = "盎司",
 }: Props) {
+  const money = (n: number | null | undefined, digits = 2) => fmtMoney(n, currency, digits);
+  const moneySigned = (n: number | null | undefined) => signedMoney(n, currency);
   const [tab, setTab] = useState<DockTab>(initialDockTab);
   const [qtyInput, setQtyInput] = useState(initialQty);
   const [popover, setPopover] = useState<Popover>(null);
@@ -450,7 +457,7 @@ export default function TradeDock({
   };
 
   const exportCsv = () => {
-    const csv = tradesToCsv(history);
+    const csv = tradesToCsv(history, { currency, qtyUnit });
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -517,16 +524,16 @@ export default function TradeDock({
             </div>
             <div className="tv-head-metrics">
               <span className="tv-hm">
-                净值 <b>{fmtUsd(account.equity)}</b>
+                净值 <b>{money(account.equity)}</b>
               </span>
               <span className="tv-hm tv-hide-md">
-                余额 <b>{fmtUsd(account.balance)}</b>
+                余额 <b>{money(account.balance)}</b>
               </span>
               <span className="tv-hm">
-                浮动 <b className={toneClass(account.unrealized_pnl)}>{signedUsd(account.unrealized_pnl)}</b>
+                浮动 <b className={toneClass(account.unrealized_pnl)}>{moneySigned(account.unrealized_pnl)}</b>
               </span>
               <span className="tv-hm tv-hide-md">
-                已实现 <b className={toneClass(account.realized_pnl)}>{signedUsd(account.realized_pnl)}</b>
+                已实现 <b className={toneClass(account.realized_pnl)}>{moneySigned(account.realized_pnl)}</b>
               </span>
             </div>
             <button type="button" className="tv-collapse-btn" onClick={() => onExpandedChange(false)} title="收起模拟交易面板">
@@ -553,6 +560,8 @@ export default function TradeDock({
                   onClose={onClosePosition}
                   onUpdateBracket={onUpdateBracket}
                   notify={notify}
+                  currency={currency}
+                  qtyUnit={qtyUnit}
                 />
               ))}
 
@@ -579,7 +588,7 @@ export default function TradeDock({
                       <span className="tv-order-name">
                         <i className={`tv-side-chip sm ${o.side}`}>{o.side === "buy" ? "买" : "卖"}</i>
                         {sideCN(o.side)}
-                        {orderKindCN(o.kind)} · {fmtQty(o.qty)} {QTY_UNIT}
+                        {orderKindCN(o.kind)} · {fmtQty(o.qty)} {qtyUnit}
                       </span>
                       <span className="tv-num tv-strong">{fmtPrice(o.price)}</span>
                       <span className="tv-num tv-muted">
@@ -607,9 +616,9 @@ export default function TradeDock({
                 <div className="tv-account-top">
                   <div className="tv-account-hero">
                     <span>账户净值 · Equity</span>
-                    <b>{fmtUsd(account.equity)}</b>
+                    <b>{money(account.equity)}</b>
                     <em className={toneClass(account.total_return_pct)}>
-                      总收益率 {signedPct(account.total_return_pct)} · 初始 {fmtUsd(account.initial_balance)}
+                      总收益率 {signedPct(account.total_return_pct)} · 初始 {money(account.initial_balance)}
                     </em>
                   </div>
                   <div className="tv-spark-wrap">
@@ -620,23 +629,23 @@ export default function TradeDock({
                 <div className="tv-metrics">
                   <div className="tv-metric">
                     <span>账户余额</span>
-                    <b>{fmtUsd(account.balance)}</b>
+                    <b>{money(account.balance)}</b>
                   </div>
                   <div className="tv-metric">
                     <span>已实现盈亏</span>
-                    <b className={toneClass(account.realized_pnl)}>{signedUsd(account.realized_pnl)}</b>
+                    <b className={toneClass(account.realized_pnl)}>{moneySigned(account.realized_pnl)}</b>
                   </div>
                   <div className="tv-metric">
                     <span>浮动盈亏</span>
-                    <b className={toneClass(account.unrealized_pnl)}>{signedUsd(account.unrealized_pnl)}</b>
+                    <b className={toneClass(account.unrealized_pnl)}>{moneySigned(account.unrealized_pnl)}</b>
                   </div>
                   <div className="tv-metric">
                     <span>占用保证金</span>
-                    <b>{fmtUsd(account.margin_used)}</b>
+                    <b>{money(account.margin_used)}</b>
                   </div>
                   <div className="tv-metric">
                     <span>可用资金</span>
-                    <b>{fmtUsd(account.free_margin)}</b>
+                    <b>{money(account.free_margin)}</b>
                   </div>
                   <div className="tv-metric">
                     <span>保证金比例</span>
@@ -645,13 +654,13 @@ export default function TradeDock({
                   <div className="tv-metric">
                     <span>杠杆 / 合约</span>
                     <b>
-                      1:{PAPER_LEVERAGE} · {QTY_UNIT}
+                      1:{PAPER_LEVERAGE} · {qtyUnit}
                     </b>
                   </div>
                   <div className="tv-metric">
                     <span>最大回撤（已实现）</span>
                     <b className={account.max_drawdown > 0 ? "down" : ""}>
-                      {fmtUsd(account.max_drawdown)}
+                      {money(account.max_drawdown)}
                       {account.max_drawdown > 0 ? ` (${account.max_drawdown_pct.toFixed(2)}%)` : ""}
                     </b>
                   </div>
@@ -679,7 +688,7 @@ export default function TradeDock({
                 <div className="tv-stat-cards">
                   <div className="tv-stat-card">
                     <span>已实现净盈亏</span>
-                    <b className={toneClass(stats.net_pnl)}>{signedUsd(stats.net_pnl)}</b>
+                    <b className={toneClass(stats.net_pnl)}>{moneySigned(stats.net_pnl)}</b>
                     <em>
                       多头 {stats.by_side.buy.trades} 笔 / 空头 {stats.by_side.sell.trades} 笔
                     </em>
@@ -696,22 +705,22 @@ export default function TradeDock({
                     <span>利润因子</span>
                     <b>{profitFactorText(result)}</b>
                     <em>
-                      盈 {fmtUsd(stats.gross_profit)} / 亏 {fmtUsd(stats.gross_loss)}
+                      盈 {money(stats.gross_profit)} / 亏 {money(stats.gross_loss)}
                     </em>
                   </div>
                   <div className="tv-stat-card">
                     <span>平均每笔</span>
                     <b className={stats.expectancy !== null ? toneClass(stats.expectancy) : ""}>
-                      {stats.expectancy !== null ? signedUsd(stats.expectancy) : "—"}
+                      {stats.expectancy !== null ? moneySigned(stats.expectancy) : "—"}
                     </b>
                     <em>
-                      平均盈利 {stats.avg_win !== null ? fmtUsd(stats.avg_win) : "—"} / 亏损{" "}
-                      {stats.avg_loss !== null ? fmtUsd(stats.avg_loss) : "—"}
+                      平均盈利 {stats.avg_win !== null ? money(stats.avg_win) : "—"} / 亏损{" "}
+                      {stats.avg_loss !== null ? money(stats.avg_loss) : "—"}
                     </em>
                   </div>
                   <div className="tv-stat-card">
                     <span>最大回撤</span>
-                    <b className={stats.max_drawdown > 0 ? "down" : ""}>{fmtUsd(stats.max_drawdown)}</b>
+                    <b className={stats.max_drawdown > 0 ? "down" : ""}>{money(stats.max_drawdown)}</b>
                     <em>
                       最大回撤 {stats.max_drawdown_pct.toFixed(2)}% · 平均 {stats.avg_r !== null ? `${stats.avg_r.toFixed(2)}R` : "—"}
                     </em>
@@ -719,8 +728,8 @@ export default function TradeDock({
                   <div className="tv-stat-card">
                     <span>多空分项</span>
                     <b className="tv-stat-split">
-                      <span className={toneClass(stats.by_side.buy.net_pnl)}>多 {signedUsd(stats.by_side.buy.net_pnl)}</span>
-                      <span className={toneClass(stats.by_side.sell.net_pnl)}>空 {signedUsd(stats.by_side.sell.net_pnl)}</span>
+                      <span className={toneClass(stats.by_side.buy.net_pnl)}>多 {moneySigned(stats.by_side.buy.net_pnl)}</span>
+                      <span className={toneClass(stats.by_side.sell.net_pnl)}>空 {moneySigned(stats.by_side.sell.net_pnl)}</span>
                     </b>
                     <em>
                       胜率 多 {fmtPercent(stats.by_side.buy.win_rate)} / 空 {fmtPercent(stats.by_side.sell.win_rate)}
@@ -760,7 +769,7 @@ export default function TradeDock({
                           <span className={`tv-reason-tag ${t.reason}`}>{closeReasonCN(t.reason)}</span>
                           <span className="tv-num tv-muted">{t.bars_held} 根</span>
                           <span className={`tv-num tv-right tv-strong ${toneClass(t.pnl)}`}>
-                            {signedUsd(t.pnl)}
+                            {moneySigned(t.pnl)}
                             <em className="tv-hist-pct">{signedPct(t.pnl_pct)}</em>
                           </span>
                         </div>
@@ -784,7 +793,7 @@ export default function TradeDock({
             </button>
           </div>
           <p className="tv-pop-hint">
-            {position.side === "buy" ? "多头" : "空头"} {fmtQty(position.qty)} {QTY_UNIT}，开仓均价 {fmtPrice(position.avg_price)}，当前价{" "}
+            {position.side === "buy" ? "多头" : "空头"} {fmtQty(position.qty)} {qtyUnit}，开仓均价 {fmtPrice(position.avg_price)}，当前价{" "}
             {fmtPrice(lastPrice ?? position.last_price)}。修改后从下一根 K 线起生效；清空可移除。
           </p>
           <div className="tv-pop-grid two">
@@ -818,7 +827,7 @@ export default function TradeDock({
                 const reward = Math.abs(t - position.avg_price) * position.qty;
                 return (
                   <>
-                    风险 <b>{fmtUsd(risk)}</b> · 潜在盈利 <b>{fmtUsd(reward)}</b> · 盈亏比{" "}
+                    风险 <b>{money(risk)}</b> · 潜在盈利 <b>{money(reward)}</b> · 盈亏比{" "}
                     <b>{risk > 0 ? (reward / risk).toFixed(2) : "—"}R</b>
                   </>
                 );
@@ -910,7 +919,7 @@ export default function TradeDock({
               />
             </label>
             <label>
-              <span>数量（{QTY_UNIT}）</span>
+              <span>数量（{qtyUnit}）</span>
               <input
                 type="number"
                 step="1"
@@ -971,7 +980,7 @@ export default function TradeDock({
       {/* ---------------- Ticket strip (always visible) ---------------- */}
       <div className="tv-ticket">
         <div className="tv-strip-left">
-          <span className="tv-paper-badge" title={`回放模拟交易 · 初始资金 ${fmtUsd(PAPER_INITIAL_BALANCE)} · 杠杆 1:${PAPER_LEVERAGE}`}>
+          <span className="tv-paper-badge" title={`回放模拟交易 · 初始资金 ${money(PAPER_INITIAL_BALANCE)} · 杠杆 1:${PAPER_LEVERAGE}`}>
             <i /> 模拟交易
           </span>
           {position ? (
@@ -984,23 +993,23 @@ export default function TradeDock({
               <b className={`tv-pos-side ${position.side}`}>{position.side === "buy" ? "多" : "空"}</b>
               <span className="tv-strip-qty">{fmtQty(position.qty)}</span>
               <span className="tv-strip-at">@{fmtPrice(position.avg_price)}</span>
-              <b className={toneClass(position.unrealized_pnl)}>{signedUsd(position.unrealized_pnl)}</b>
+              <b className={toneClass(position.unrealized_pnl)}>{moneySigned(position.unrealized_pnl)}</b>
             </button>
           ) : (
             <span className="tv-strip-pos muted">空仓</span>
           )}
           <span className="tv-strip-sep" />
           <span className="tv-strip-metric">
-            净值 <b>{fmtUsd(account.equity)}</b>
+            净值 <b>{money(account.equity)}</b>
           </span>
           <span className="tv-strip-metric tv-hide-md">
-            可用 <b>{fmtUsd(account.free_margin)}</b>
+            可用 <b>{money(account.free_margin)}</b>
           </span>
           {!replayActive && <span className="tv-strip-hint">未在回放 · 点击 BUY/SELL 将自动从选中 K 线开始回放</span>}
         </div>
 
         <div className="tv-ticket-right">
-          <div className="tv-qty" title={`下单数量（${QTY_UNIT}）`}>
+          <div className="tv-qty" title={`下单数量（${qtyUnit}）`}>
             <button type="button" onClick={() => setQtyStep(-1)} aria-label="减少数量">
               −
             </button>
@@ -1009,11 +1018,12 @@ export default function TradeDock({
               onChange={(e) => setQtyInput(e.target.value)}
               inputMode="decimal"
               list="tv-qty-list"
-              aria-label={`数量（${QTY_UNIT}）`}
+              aria-label={`数量（${qtyUnit}）`}
             />
             <button type="button" onClick={() => setQtyStep(1)} aria-label="增加数量">
               +
             </button>
+            <span className="tv-qty-unit">{qtyUnit}</span>
             <datalist id="tv-qty-list">
               {QTY_PRESETS.map((q) => (
                 <option key={q} value={q} />
@@ -1085,6 +1095,8 @@ function PositionRow({
   onClose,
   onUpdateBracket,
   notify,
+  currency = "USD",
+  qtyUnit = "盎司",
 }: {
   position: OpenPositionView;
   canHalf: boolean;
@@ -1092,7 +1104,11 @@ function PositionRow({
   onClose: (qty: number | null) => void;
   onUpdateBracket: (patch: { stop?: number | null; target?: number | null }) => void;
   notify: (type: NotifyType, message: string) => void;
+  currency?: "USD" | "CNY";
+  qtyUnit?: string;
 }) {
+  const money = (n: number | null | undefined, digits = 2) => fmtMoney(n, currency, digits);
+  const moneySigned = (n: number | null | undefined) => signedMoney(n, currency);
   const side = position.side;
   const pnlClass = toneClass(position.unrealized_pnl);
   return (
@@ -1137,7 +1153,7 @@ function PositionRow({
             />
           </span>
           <span className={`tv-right tv-pnl-cell ${pnlClass}`}>
-            <b>{signedUsd(position.unrealized_pnl)}</b>
+            <b>{moneySigned(position.unrealized_pnl)}</b>
             <em>{signedPct(position.unrealized_pct)}</em>
           </span>
           <span className="tv-right tv-pos-actions">
@@ -1146,7 +1162,7 @@ function PositionRow({
               className="tv-mini-btn"
               disabled={!canHalf}
               onClick={() => onClose(halfQty)}
-              title={canHalf ? `平掉一半（${fmtQty(halfQty)} ${QTY_UNIT}）` : "数量过小，无法平半"}
+              title={canHalf ? `平掉一半（${fmtQty(halfQty)} ${qtyUnit}）` : "数量过小，无法平半"}
             >
               平半
             </button>
@@ -1158,13 +1174,13 @@ function PositionRow({
       </div>
       <div className="tv-pos-meta">
         <span>
-          占用保证金 <b>{fmtUsd(position.margin)}</b>
+          占用保证金 <b>{money(position.margin)}</b>
         </span>
         <span>
-          止损风险 <b>{position.risk_amount !== null ? fmtUsd(position.risk_amount) : "未设止损"}</b>
+          止损风险 <b>{position.risk_amount !== null ? money(position.risk_amount) : "未设止损"}</b>
         </span>
         <span>
-          潜在盈利 <b>{position.reward_amount !== null ? fmtUsd(position.reward_amount) : "未设止盈"}</b>
+          潜在盈利 <b>{position.reward_amount !== null ? money(position.reward_amount) : "未设止盈"}</b>
         </span>
         <span>
           盈亏比 <b>{position.rr !== null ? `${position.rr.toFixed(2)}R` : "—"}</b>

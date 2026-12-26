@@ -3741,6 +3741,12 @@ code {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
+.tv-qty-unit {
+  padding: 0 8px 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
 .tv-pill {
   height: 36px;
   padding: 0 10px;

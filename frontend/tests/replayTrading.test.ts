@@ -4,8 +4,11 @@ import {
   PAPER_INITIAL_BALANCE,
   PAPER_LEVERAGE,
   evaluateTrading,
+  paperCurrencyFor,
+  qtyUnitFor,
   suggestBracketPrices,
   suggestPendingPrice,
+  tradesToCsv,
   validateEntryBracket,
   validatePendingPrice,
   validatePositionBracket,
@@ -569,4 +572,34 @@ test("input validation and suggestion helpers", () => {
   assert.equal(suggestPendingPrice("sell", "stop", 100, bar), 97.5);
 
   assert.equal(PAPER_LEVERAGE, 100);
+});
+
+test("paper account currency follows the instrument market (USD gold / CNY futures)", () => {
+  assert.equal(paperCurrencyFor("xauusd"), "USD");
+  assert.equal(paperCurrencyFor(undefined), "USD");
+  assert.equal(paperCurrencyFor("cn_futures"), "CNY");
+  assert.equal(qtyUnitFor("xauusd"), "盎司");
+  assert.equal(qtyUnitFor("cn_futures"), "手");
+
+  const orders = [C(BARS[0].ts, { type: "place", side: "buy", kind: "market", qty: 10 })];
+  assert.equal(evaluateTrading(orders, BARS, 0).account.currency, "USD");
+  assert.equal(evaluateTrading(orders, BARS, 0, { currency: "CNY" }).account.currency, "CNY");
+});
+
+test("closed-trade CSV headers carry the account currency and qty unit", () => {
+  const orders = [
+    C(BARS[0].ts, { type: "place", side: "buy", kind: "market", qty: 10 }),
+    C(BARS[2].ts, { type: "close", qty: 10 }),
+  ];
+  const r = evaluateTrading(orders, BARS, 2);
+  assert.equal(r.history.length, 1);
+
+  const usd = tradesToCsv(r.history);
+  assert.ok(usd.includes("数量(盎司)"));
+  assert.ok(usd.includes("盈亏(USD)"));
+
+  const cny = tradesToCsv(r.history, { currency: "CNY", qtyUnit: "手" });
+  assert.ok(cny.includes("数量(手)"));
+  assert.ok(cny.includes("盈亏(CNY)"));
+  assert.ok(!cny.includes("盈亏(USD)"));
 });

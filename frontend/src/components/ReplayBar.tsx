@@ -63,7 +63,7 @@ export default function ReplayBar({
           </button>
         )}
         <span className="replay-idle-hint">
-          点击图表任意 K 线可从该根开始逐根回放（保留此前所有 K 线）；在底部「模拟交易」面板用 BUY / SELL 市价开仓、挂单、设置止损止盈 · ← / → 单步，空格播放/暂停
+          点击图表任意 K 线可从该根开始逐根回放（保留此前所有 K 线）；回放中需先「退出」才能重新选择起点，避免误触。在底部「模拟交易」面板用 BUY / SELL 市价开仓、挂单、设置止损止盈 · ← / → 单步，空格播放/暂停
         </span>
       </div>
     );
@@ -77,7 +77,7 @@ export default function ReplayBar({
 
   return (
     <div className="replay-bar replay-active">
-      <span className="replay-tag" title="点击图表任意 K 线可从该根开始逐根回放，保留此前所有 K 线">
+      <span className="replay-tag" title="回放中不能切换起点：请先点击「退出」，再点击任意 K 线重新开始（避免误触）">
         <i /> 回放中
       </span>
       <div className="replay-transport" role="group" aria-label="回放控制">

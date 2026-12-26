@@ -194,15 +194,27 @@ export function fmtQty(n: number | null | undefined): string {
   return String(Math.round(n * 10000) / 10000);
 }
 
-export function fmtUsd(n: number | null | undefined, digits = 2): string {
+export type MoneyCurrency = "USD" | "CNY";
+
+const CURRENCY_SIGN: Record<MoneyCurrency, string> = { USD: "$", CNY: "¥" };
+
+export function fmtMoney(n: number | null | undefined, currency: MoneyCurrency = "USD", digits = 2): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return "—";
   const sign = n < 0 ? "-" : "";
-  return `${sign}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+  return `${sign}${CURRENCY_SIGN[currency]}${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
+export function signedMoney(n: number | null | undefined, currency: MoneyCurrency = "USD"): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
+  return `${n >= 0 ? "+" : "-"}${CURRENCY_SIGN[currency]}${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export function fmtUsd(n: number | null | undefined, digits = 2): string {
+  return fmtMoney(n, "USD", digits);
 }
 
 export function signedUsd(n: number | null | undefined): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return "—";
-  return `${n >= 0 ? "+" : "-"}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return signedMoney(n, "USD");
 }
 
 export function signedPct(n: number | null | undefined, digits = 2): string {

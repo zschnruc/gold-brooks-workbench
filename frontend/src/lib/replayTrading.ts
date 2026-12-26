@@ -28,6 +28,18 @@ export const PAPER_LEVERAGE = 100;
 export const QTY_PRESETS = [1, 10, 50, 100];
 export const QTY_UNIT = "盎司";
 
+/** Account currency: international instruments (spot gold) trade in USD,
+ *  domestic Chinese futures in CNY. Display-only; the engine math is identical. */
+export type PaperCurrency = "USD" | "CNY";
+
+export function paperCurrencyFor(market: string | undefined | null): PaperCurrency {
+  return market === "cn_futures" ? "CNY" : "USD";
+}
+
+export function qtyUnitFor(market: string | undefined | null): string {
+  return market === "cn_futures" ? "手" : QTY_UNIT;
+}
+
 const EPS = 1e-9;
 
 export interface TradeCommand {
@@ -261,7 +273,13 @@ function triggerRank(t: Trigger): number {
 /* Core evaluation                                                     */
 /* ------------------------------------------------------------------ */
 
-export function evaluateTrading(commands: TradeCommand[], bars: Bar[], cursorIndex: number): TradingResult {
+export function evaluateTrading(
+  commands: TradeCommand[],
+  bars: Bar[],
+  cursorIndex: number,
+  opts?: { currency?: PaperCurrency }
+): TradingResult {
+  const accountCurrency: PaperCurrency = opts?.currency ?? "USD";
   const n = bars.length;
   const end = n === 0 ? -1 : Math.max(0, Math.min(Math.floor(cursorIndex), n - 1));
 
@@ -656,7 +674,7 @@ export function evaluateTrading(commands: TradeCommand[], bars: Bar[], cursorInd
   const account: PaperAccount = {
     initial_balance: PAPER_INITIAL_BALANCE,
     leverage: PAPER_LEVERAGE,
-    currency: "USD",
+    currency: accountCurrency,
     balance,
     equity,
     realized_pnl: realizedPnl,
@@ -857,10 +875,14 @@ export function validatePositionBracket(
 
 const STORAGE_KEY = "gold-pa-replay-trading-v2";
 
-export function loadTradeCommands(): TradeCommand[] {
+/** Commands are scoped per instrument so switching symbols never leaks trades. */
+export function tradeCommandsStorageKey(symbol: string): string {
+  return `${STORAGE_KEY}:${(symbol || "XAUUSD").toUpperCase()}`;
+}
+
+function parseCommandList(raw: string | null): TradeCommand[] {
+  if (!raw) return [];
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((x): x is TradeCommand => {
@@ -880,9 +902,28 @@ export function loadTradeCommands(): TradeCommand[] {
   }
 }
 
-export function saveTradeCommands(commands: TradeCommand[]): void {
+export function loadTradeCommands(symbol = "XAUUSD"): TradeCommand[] {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(commands));
+    const key = tradeCommandsStorageKey(symbol);
+    const raw = window.localStorage.getItem(key);
+    if (raw) return parseCommandList(raw);
+    // One-time migration: the pre-v0.13.0 store was a single global list.
+    const legacy = window.localStorage.getItem(STORAGE_KEY);
+    if (legacy && symbol.toUpperCase() === "XAUUSD") {
+      const commands = parseCommandList(legacy);
+      window.localStorage.setItem(key, JSON.stringify(commands));
+      window.localStorage.removeItem(STORAGE_KEY);
+      return commands;
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveTradeCommands(commands: TradeCommand[], symbol = "XAUUSD"): void {
+  try {
+    window.localStorage.setItem(tradeCommandsStorageKey(symbol), JSON.stringify(commands));
   } catch {
     // storage unavailable (private mode / quota) — keep in-memory state only
   }
@@ -923,18 +964,23 @@ export function orderKindCN(kind: PendingKind): string {
   return kind === "limit" ? "限价" : "止损";
 }
 
-export function tradesToCsv(history: ClosedTrade[]): string {
+export function tradesToCsv(
+  history: ClosedTrade[],
+  opts?: { currency?: string; qtyUnit?: string }
+): string {
+  const currency = opts?.currency ?? "USD";
+  const qtyUnit = opts?.qtyUnit ?? "盎司";
   const header = [
     "序号",
     "开仓时间(北京时间)",
     "平仓时间(北京时间)",
     "方向",
-    "数量(盎司)",
+    `数量(${qtyUnit})`,
     "开仓均价",
     "平仓价",
     "平仓原因",
     "持有K线",
-    "盈亏(USD)",
+    `盈亏(${currency})`,
     "盈亏(%)",
     "R倍数",
     "时段",

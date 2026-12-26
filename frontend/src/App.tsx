@@ -310,7 +310,7 @@ function App() {
   const [clickedBar, setClickedBar] = useState<Bar | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalBar, setModalBar] = useState<Bar | null>(null);
-  const [tradeCommands, setTradeCommands] = useState<TradeCommand[]>(loadTradeCommands);
+  const [tradeCommands, setTradeCommands] = useState<TradeCommand[]>(() => loadTradeCommands(initialInstrument()));
   const [tradeExpanded, setTradeExpanded] = useState<boolean>(initialDockExpanded);
   const [fetchRange, setFetchRange] = useState<FetchRange>(loadFetchRange);
   const [activeSymbol, setActiveSymbolState] = useState<string>(() => initialInstrument());
@@ -336,8 +336,8 @@ function App() {
   );
 
   useEffect(() => {
-    saveTradeCommands(tradeCommands);
-  }, [tradeCommands]);
+    saveTradeCommands(tradeCommands, activeSymbol);
+  }, [tradeCommands, activeSymbol]);
 
   useEffect(() => {
     saveChartLayers(chartLayers);
@@ -376,6 +376,7 @@ function App() {
             if (alive) {
               setActiveSymbolState(DEFAULT_INSTRUMENT);
               setDrawings(loadDrawings(DEFAULT_INSTRUMENT));
+              setTradeCommands(loadTradeCommands(DEFAULT_INSTRUMENT));
             }
             data = await api.workbench();
           } else {
@@ -604,6 +605,8 @@ function App() {
       const symbol = normalizeSymbolInput(rawSymbol);
       if (!symbol || symbol === activeSymbol || fetching || busyAction !== null) return;
       const prev = activeSymbol;
+      // Persist the outgoing symbol's paper-trading commands before switching.
+      saveTradeCommands(tradeCommands, prev);
       setBusyAction("instrument");
       setLoading(true);
       setBanner(null);
@@ -614,6 +617,7 @@ function App() {
         setActiveSymbolState(symbol);
         saveStoredInstrument(symbol);
         setDrawings(loadDrawings(symbol));
+        setTradeCommands(loadTradeCommands(symbol));
         setActiveTool("cursor");
         setWb(data);
         const url = new URL(window.location.href);
@@ -650,7 +654,7 @@ function App() {
         setBusyAction(null);
       }
     },
-    [activeSymbol, fetching, busyAction, showToast]
+    [activeSymbol, fetching, busyAction, tradeCommands, showToast]
   );
 
   const handleDemo = useCallback(async () => {
@@ -688,6 +692,10 @@ function App() {
     activeInfo?.provider_label ??
     wb?.config?.instrument?.provider_label ??
     (isFutures ? "TradingVue 期货" : "TradingVue");
+  /** Paper account currency/unit: international (spot gold) trades in USD/oz,
+   *  domestic Chinese futures in CNY/lots. */
+  const tradeCurrency: "USD" | "CNY" = isFutures ? "CNY" : "USD";
+  const tradeQtyUnit = isFutures ? "手" : "盎司";
 
   const sessionKeys = useMemo(() => {
     const keys = wb?.config?.gold_sessions?.keys;
@@ -774,8 +782,8 @@ function App() {
   // replay head (or all bars when not replaying), so scrubbing stays consistent.
   const tradingCursor = replayActive ? replayCursor : Math.max(0, sessionBars.length - 1);
   const trading = useMemo(
-    () => evaluateTrading(tradeCommands, sessionBars, tradingCursor),
-    [tradeCommands, sessionBars, tradingCursor]
+    () => evaluateTrading(tradeCommands, sessionBars, tradingCursor, { currency: tradeCurrency }),
+    [tradeCommands, sessionBars, tradingCursor, tradeCurrency]
   );
   const tradeCurrentBar = sessionBars.length
     ? sessionBars[Math.min(Math.max(tradingCursor, 0), sessionBars.length - 1)]
@@ -886,9 +894,11 @@ function App() {
   }, []);
 
   /** TradingView-style bar replay: click any candle to keep all earlier bars
-   *  and start stepping forward from that exact bar. */
+   *  and start stepping forward from that exact bar. While a replay is running
+   *  the user must exit it first (avoids accidental re-entry via bar clicks). */
   const replayFromBar = useCallback(
     (bar: Bar) => {
+      if (replayActive) return;
       const idx = sessionBars.findIndex((b) => b.ts === bar.ts);
       if (idx < 0) return;
       setReplayIndex(idx);
@@ -898,15 +908,16 @@ function App() {
       setSelectedId(null);
       setActiveTool("cursor");
     },
-    [sessionBars]
+    [sessionBars, replayActive]
   );
 
   const handleBarClick = useCallback(
     (bar: Bar) => {
+      // During replay a click only selects the bar (signal-bar / trade anchor);
+      // starting another replay requires exiting the current one first.
       setClickedBar(bar);
-      if (replayActive) replayFromBar(bar);
     },
-    [replayActive, replayFromBar]
+    []
   );
 
   const startReplayFromClicked = useCallback(() => {
@@ -978,10 +989,10 @@ function App() {
       });
       showToast({
         type: "success",
-        message: `${ctx.entered ? `已从 ${fmtShort(ctx.bar.ts)} 开始回放 · ` : ""}${side === "buy" ? "买入" : "卖出"} ${qty} 盎司 @ ${price.toFixed(2)}`,
+        message: `${ctx.entered ? `已从 ${fmtShort(ctx.bar.ts)} 开始回放 · ` : ""}${side === "buy" ? "买入" : "卖出"} ${qty} ${tradeQtyUnit} @ ${price.toFixed(2)}`,
       });
     },
-    [ensureTradingBar, appendTradeCommand, showToast]
+    [ensureTradingBar, appendTradeCommand, showToast, tradeQtyUnit]
   );
 
   const placePendingOrder = useCallback(
@@ -1022,10 +1033,10 @@ function App() {
       });
       showToast({
         type: "success",
-        message: `已挂${input.side === "buy" ? "买入" : "卖出"}${input.kind === "limit" ? "限价" : "止损"}单 ${input.qty} 盎司 @ ${input.price.toFixed(2)}`,
+        message: `已挂${input.side === "buy" ? "买入" : "卖出"}${input.kind === "limit" ? "限价" : "止损"}单 ${input.qty} ${tradeQtyUnit} @ ${input.price.toFixed(2)}`,
       });
     },
-    [replayActive, sessionBars, replayCursor, appendTradeCommand, showToast]
+    [replayActive, sessionBars, replayCursor, appendTradeCommand, showToast, tradeQtyUnit]
   );
 
   const closePosition = useCallback(
@@ -1039,10 +1050,10 @@ function App() {
       appendTradeCommand({ type: "close", qty: closeQty, bar_ts: barTs });
       showToast({
         type: "success",
-        message: `已按 ${(trading.last_price ?? pos.last_price).toFixed(2)} 平仓 ${closeQty} 盎司`,
+        message: `已按 ${(trading.last_price ?? pos.last_price).toFixed(2)} 平仓 ${closeQty} ${tradeQtyUnit}`,
       });
     },
-    [trading.position, trading.last_price, currentCommandBarTs, appendTradeCommand, showToast]
+    [trading.position, trading.last_price, currentCommandBarTs, appendTradeCommand, showToast, tradeQtyUnit]
   );
 
   const updateTradeBracket = useCallback(
@@ -1575,7 +1586,7 @@ function App() {
                 wedges={replayWedges}
                 annotations={visibleAnnotations}
                 selected={selected}
-                trading={isFutures ? null : trading}
+                trading={trading}
                 onUpdateBracket={updateTradeBracket}
                 onCancelOrder={cancelOrder}
                 onModifyOrder={modifyOrder}
@@ -1611,30 +1622,23 @@ function App() {
                 onSpeed={setReplaySpeed}
               />
 
-              {isFutures ? (
-                <div className="futures-trade-note">
-                  <InfoIcon size={14} />
-                  <span>
-                    中国期货品种暂未启用模拟交易（模拟账户按现货黄金 USD 口径设计）；仍可正常使用逐根回放、手动画线与规则标注复盘。
-                  </span>
-                </div>
-              ) : (
-                <TradeDock
-                  result={trading}
-                  currentBar={tradeCurrentBar}
-                  replayActive={replayActive}
-                  expanded={tradeExpanded}
-                  onExpandedChange={setTradeExpanded}
-                  onPauseReplay={pauseReplay}
-                  onPlaceMarket={placeMarketOrder}
-                  onPlacePending={placePendingOrder}
-                  onClosePosition={closePosition}
-                  onUpdateBracket={updateTradeBracket}
-                  onCancelOrder={cancelOrder}
-                  onResetAccount={resetAccount}
-                  notify={notify}
-                />
-              )}
+              <TradeDock
+                result={trading}
+                currentBar={tradeCurrentBar}
+                replayActive={replayActive}
+                expanded={tradeExpanded}
+                onExpandedChange={setTradeExpanded}
+                onPauseReplay={pauseReplay}
+                onPlaceMarket={placeMarketOrder}
+                onPlacePending={placePendingOrder}
+                onClosePosition={closePosition}
+                onUpdateBracket={updateTradeBracket}
+                onCancelOrder={cancelOrder}
+                onResetAccount={resetAccount}
+                notify={notify}
+                currency={tradeCurrency}
+                qtyUnit={tradeQtyUnit}
+              />
 
               <div className="chart-footer">
                 <div className="chart-footer-left">
@@ -1652,10 +1656,10 @@ function App() {
                   )}
                   {chartLayers.sessions && <span className="legend-item"><i className="legend-line sep" /> 交易日分隔</span>}
                   {chartLayers.levels && <span className="legend-item"><i className="legend-band" /> 选中标注盈亏区间</span>}
-                  {!isFutures && chartLayers.tradeMarks && trading.fills.length > 0 && (
+                  {chartLayers.tradeMarks && trading.fills.length > 0 && (
                     <span className="legend-item"><i className="legend-dot trade" /> 模拟成交</span>
                   )}
-                  {!isFutures && chartLayers.tradeLines && trading.position && (
+                  {chartLayers.tradeLines && trading.position && (
                     <span className="legend-item"><i className="legend-line trade" /> 持仓 / 挂单价位</span>
                   )}
                 </div>
@@ -1750,7 +1754,7 @@ function App() {
             "pa_analyzer_v2.0 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.12.0</span>
+        <span className="footer-right">Gold Brooks Workbench v0.13.0</span>
       </footer>
 
       <NewAnnotationModal
