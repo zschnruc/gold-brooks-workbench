@@ -457,10 +457,13 @@ function App() {
           message: `已通过${isEastmoneyFallback ? "东方财富" : "CNBC 备用源"}抓取并分析 ${data.summary.bar_count} 根 K 线，生成 ${n} 条规则标注`,
         });
       } else if (opts.futuresFallback) {
+        const skipped = Boolean(opts.futuresPrimaryError?.startsWith("DATA_SOURCE_SKIPPED"));
         const detail = opts.futuresPrimaryError ? `（${opts.futuresPrimaryError}）` : "";
         setBanner({
           type: "info",
-          message: `东方财富期货主源本次不可用${detail}，已自动回退新浪期货备用源抓取 ${data.summary.bar_count} 根 5 分钟 K 线并合并到本地累积库。`,
+          message: skipped
+            ? `该合约未配置东方财富期货代码，本次使用新浪期货备用源抓取 ${data.summary.bar_count} 根 5 分钟 K 线并合并到本地累积库。`
+            : `东方财富期货主源本次不可用${detail}，已自动回退新浪期货备用源抓取 ${data.summary.bar_count} 根 5 分钟 K 线并合并到本地累积库。`,
         });
         showToast({
           type: "success",
