@@ -303,6 +303,7 @@ function App() {
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>(initialSessionFilter);
   const [chartLayers, setChartLayers] = useState<ChartLayers>(loadChartLayers);
   const [viewRequest, setViewRequest] = useState<{ mode: "recent" | "all"; token: number } | null>(null);
+  const [chartMaximized, setChartMaximized] = useState(false);
   const [replayActive, setReplayActive] = useState(initialReplayActive);
   const [replayPlaying, setReplayPlaying] = useState(initialReplayActive);
   const [replayIndex, setReplayIndex] = useState(initialReplayIndex);
@@ -350,6 +351,38 @@ function App() {
       // ignore storage failures
     }
   }, [tradeExpanded]);
+
+  /** Maximize/restore the K-line window: hides the page chrome and side panel so
+   *  the chart card fills the whole viewport, then fits all visible K-lines in. */
+  const toggleChartMaximized = useCallback(() => {
+    const next = !chartMaximized;
+    setChartMaximized(next);
+    // Wait for the layout change (and the chart ResizeObserver) to apply
+    // before re-fitting the visible range.
+    window.setTimeout(
+      () => setViewRequest({ mode: next ? "all" : "recent", token: Date.now() }),
+      next ? 100 : 60
+    );
+  }, [chartMaximized]);
+
+  useEffect(() => {
+    if (!chartMaximized) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (
+        el &&
+        (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA" || el.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "Escape" && !modalOpen) {
+        setChartMaximized(false);
+        window.setTimeout(() => setViewRequest({ mode: "recent", token: Date.now() }), 60);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chartMaximized, modalOpen]);
 
   const reloadWorkbench = useCallback(async (keepSelected?: number | null) => {
     const data = await api.workbench();
@@ -1300,7 +1333,7 @@ function App() {
   ) : null;
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${chartMaximized ? " chart-maximized" : ""}`}>
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
@@ -1466,14 +1499,25 @@ function App() {
                     <ChartIcon size={16} />
                   </button>
                   <button
-                    className="icon-btn"
-                    onClick={() => setViewRequest({ mode: "all", token: Date.now() })}
-                    title="查看三个交易日的全部 K 线"
-                    aria-label="查看全部 K 线"
+                    className={`icon-btn${chartMaximized ? " active" : ""}`}
+                    onClick={toggleChartMaximized}
+                    title={
+                      chartMaximized
+                        ? "还原 K 线窗口（退出最大化，恢复最近约 112 根视图，Esc）"
+                        : "最大化 K 线窗口：铺满整个页面并显示全部 K 线"
+                    }
+                    aria-label={chartMaximized ? "还原 K 线窗口" : "最大化 K 线窗口"}
+                    aria-pressed={chartMaximized}
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
-                    </svg>
+                    {chartMaximized ? (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />
+                      </svg>
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+                      </svg>
+                    )}
                   </button>
                 </div>
               </div>
@@ -1754,7 +1798,7 @@ function App() {
             "pa_analyzer_v2.0 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.13.0</span>
+        <span className="footer-right">Gold Brooks Workbench v0.14.0</span>
       </footer>
 
       <NewAnnotationModal

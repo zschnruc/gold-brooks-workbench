@@ -373,6 +373,11 @@ code {
   height: 28px;
   border-radius: 7px;
 }
+.icon-btn.active {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+  color: var(--gold-deep);
+}
 .link-btn {
   display: inline-flex;
   align-items: center;
@@ -413,6 +418,26 @@ code {
 
 .workspace-empty {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* Maximized K-line window: hide page chrome and side panel so the chart card
+   fills the entire viewport (chart-stage flexes to the remaining height). */
+.app-shell.chart-maximized .topbar,
+.app-shell.chart-maximized .app-footer {
+  display: none;
+}
+.app-shell.chart-maximized .workspace {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+}
+.app-shell.chart-maximized .side-panel {
+  display: none;
+}
+.app-shell.chart-maximized .chart-card {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .chart-card {

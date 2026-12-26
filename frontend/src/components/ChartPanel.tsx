@@ -1673,6 +1673,12 @@ export default function ChartPanel({
     if (!chart || bars.length === 0) return;
     if (viewRequest.mode === "all") {
       chart.timeScale().fitContent();
+      // After a maximize/layout change the container width may settle one
+      // frame later; fit again so all K-lines truly span the full window.
+      requestAnimationFrame(() => {
+        chart.timeScale().fitContent();
+        scheduleOverlay();
+      });
     } else {
       const from = Math.max(0, bars.length - 112);
       chart.timeScale().setVisibleLogicalRange({ from, to: bars.length + 3 });

@@ -2,7 +2,7 @@
 
 | 字段 | 内容 |
 | --- | --- |
-| 文档版本 | v0.13.0 |
+| 文档版本 | v0.14.0 |
 | 日期 | 2026-12-26 |
 | 项目代号 | Gold Brooks Workbench |
 | 产品形态 | 本地 Web 应用（单人使用） |
@@ -13,7 +13,7 @@
 | 数据更新方式 | **手动刷新**；不自动轮询、不做实时推送 |
 | 交易日口径 | **北京时间自然日**（`Asia/Shanghai` 00:00–24:00） |
 | 版本管理 | Git 管理代码、文档与测试；行情、SQLite 不入库 |
-| 状态 | 实现基线（v0.13.0） |
+| 状态 | 实现基线（v0.14.0） |
 
 > 风险提示：本项目是图表学习与复盘工具，输出仅为规则分析结果与人工审核记录，不构成投资建议，不保证任何交易结果。
 
@@ -288,6 +288,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 - 规则标注、摆动点、楔形线、选中标注的价位线与风险收益带。
 - 筛选：交易时段（全部/亚盘/欧盘/美盘，美盘按美东 RTH 随冬夏令时换算）、状态（待审核/已确认/已驳回/已过期）、方向、结构；时段选择支持 URL 参数 `?session=asian|european|us`。
 - **图表标记显示开关（v0.10.0）**：筛选栏右侧「显示」弹层按分组列出 8 类标记（EMA20、规则标注标记、选中标注价位线、摆动点、楔形连线、交易日分隔线、模拟成交标记、持仓/挂单线与标签），可逐项勾选、全部显示或恢复默认；隐藏图层时对应 DOM 叠加层（色带、分隔线、交易标签等）与 canvas 标记/线段同步消失，底部图例按图层显隐，状态刷新后保留。
+- **图表最大化（v0.14.0）**：图表操作区最右侧四角图标按钮点击进入 K 线窗口最大化——`.app-shell.chart-maximized` 隐藏顶栏、页脚与右侧栏，`chart-card`（含图表头部、时段条、画线工具、K 线图、回放条与交易底栏）铺满整个视口，`chart-stage` 随 flex 扩展并由 `ResizeObserver` 重绘图表；进入时在布局完成后调用 `fitContent`（并在下一帧再拟合一次）保证全部 K 线最大化铺满窗口；按钮切换为「还原 K 线窗口」（高亮 + 四角收拢图标），再次点击或按 `Esc` 还原并恢复最近约 112 根视图。
 - **逐根回放 / 任意起点回放**：图表下方控制条支持逐根播放/暂停/单步/首尾跳转/调速/拖动进度，快捷键 `←/→/空格/Esc`，`?replay=1` 可与 `?session=` 组合直达；点击图表任意 K 线可保留此前所有 K 线并从该根开始逐根回放，支持 `?replay=1&bar=<索引>` 指定起点；**回放中不允许切换起点**——点击 K 线仅作选择，必须先「退出」回放才能重新从任意 K 线开始（v0.13.0，防误触）；回放时图表、价格头与审核队列按游标截断不剧透未来，统计仍为全量。
 - **回放模拟交易（TradingView 式，v0.13.0 全品种）**：底部常驻交易条按当前回放 K 线收盘价市价成交（未在回放时点击 `BUY` / `SELL` 会自动从选中 K 线或第一根开始回放），支持净额账户（单一持仓、加仓均价、平半、反手）、限价 / 止损挂单及成交后自动挂出的止损止盈、图表上拖动止损 / 止盈 / 挂单线改价；**国际品种（`XAUUSD`）以美元 / 盎司计价、国内品种（中国期货）以人民币 / 手计价**（初始资金 100,000、杠杆 1:100），图表持仓/挂单价位线、成交标记与统计金额同步按币种显示；所有操作以 K 线时间为锚点写入浏览器 `localStorage` 并**按品种隔离**（`gold-pa-replay-trading-v2:{SYMBOL}`，旧全局键自动迁移到 `XAUUSD`），按回放游标确定性重算，刷新页面或前后拖动进度都会还原到该时点的持仓、挂单、成交与统计；支持导出已平仓交易 CSV（表头携带币种与数量单位）。
 - **手动画线（v0.11.0）**：图表上方画线工具条（光标 + 8 种工具 + 颜色/线宽 + 清空）支持趋势线、射线、水平线、垂直线、平行通道、矩形、斐波那契回撤与文字标注；可选中、整体拖动、拖动控制点修改、Delete 删除、Esc 取消；按品种持久化到 `localStorage`，受「手动画线」图层开关控制；在回放、时段筛选与切换品种时仍可正常显示与绘制（锚点不在当前可见 K 线范围内时跳过绘制）。
@@ -430,6 +431,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | AC-19 | 手动画线（参照 TradingView）：工具条提供光标、趋势线、射线、水平线、垂直线、平行通道、矩形、斐波那契回撤、文字标注与 6 色 / 3 档线宽；各工具按 1/2/3 次点击创建并带实时预览，文字标注输入后 Enter 提交；创建后自动回到光标模式并选中；光标模式可拖动整体平移、拖动控制点修改（含通道宽度），Delete/Backspace 删除，Esc 取消，点击空白取消选中；画线按 K 线时间戳 + 价格锚定，缩放/平移/刷新/回放/切换品种后位置保持；按品种存入 `localStorage`（`gold-pa-drawings-v1:{SYMBOL}`），关闭「手动画线」图层后画布清空且不可编辑，重新开启恢复；工具条清空仅影响当前品种；`chartDrawings.ts` 8 项单测覆盖斐波那契价位、通道偏移、数据校验与存储键 |
 | AC-20 | TradingVue 期货主源（v0.12.0）：70 个上期所/大商所/郑商所主连可经 `mkt.tradingvue.com/v1/{shfe|dce|zce}/other/spechisperiodkline` 抓取 5 分钟 K 线（主连 `{代码}666`、具体月份 `rb2705`/`SA2705`）；全量 `begin=-4000` 与区间 `begin`/`end`（北京时间墙钟）均解析为 UTC，过滤未来行/非法 OHLC/重复行；默认 3 日窗口展示最近 2–3 个交易日且本地累积库持续增长；`/api/health` 返回 `futures_sources=["tradingvue_futures","eastmoney_futures","sina_futures"]`；`/api/instruments` 80 项且自定义 `RB2705`/`SA2705` 同时带 `tradingvue_*` 与 `eastmoney_secid`；跨品种相同形态信号标注不冲突 |
 | AC-21 | 模拟交易多币种与回放防误触（v0.13.0）：期货品种（含主连与自定义合约）渲染与黄金一致的回放模拟交易条与图表交易标记；`XAUUSD` 显示 `$` 与「盎司」、中国期货显示 `¥` 与「手」，初始资金均为 100,000、杠杆 1:100；交易命令按品种存入 `gold-pa-replay-trading-v2:{SYMBOL}`（旧全局键迁移到 `XAUUSD`），切换品种后账户/持仓/挂单/统计互不串账；CSV 导出表头为 `数量(手)`/`盈亏(CNY)` 或 `数量(盎司)`/`盈亏(USD)`；回放中点击 K 线不切换回放起点（仅选择），必须点「退出」或 `Esc` 后才能重新选择起点 |
+| AC-22 | K 线窗口最大化（v0.14.0）：点击图表操作区四角图标按钮进入最大化，顶栏/页脚/右侧栏隐藏，`.chart-card` 铺满视口（1600×897 视口下宽高等于视口），图表 canvas 随容器重绘，全部 K 线 `fitContent` 铺满宽度；按钮高亮并变为「还原 K 线窗口」；再次点击或按 `Esc` 还原为常规布局与最近约 112 根视图；不产生控制台错误 |
 
 ---
 
@@ -453,6 +455,7 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | M13 | v0.11.1：中国期货数据源切换为东方财富期货 5 分钟 `kline/get` 主源（按品种生成 `secid`，约 4000 根 / 支持 `beg`/`end` 区间，校验未来行与非法 OHLC），新浪期货降为自动备用源；本地累积库改为 `cn_futures_{SYMBOL}_5m_local.json` 并自动迁移删除旧 `sina_futures_*`；`summary.provider_label` / 来源 chip / 徽章 / 页脚按实际来源动态显示，回退时顶部横幅提示主源错误；品种菜单与文档示例更新为 `RB2705`/`SA2705` | 已完成 |
 | M14 | v0.12.0：接入 TradingVue 期货数据源（`mkt.tradingvue.com/v1/{shfe|dce|zce}/other/spechisperiodkline`，主连 `{代码}666`、约 4000 根 / 区间 `begin`+`end`）并扩展中国期货目录至 79 个主连（上期所 20 + 上期能源 5 + 大商所 23 + 郑商所 27 + 中金所 4；70 个 TradingVue 主源 + 9 个东方财富主源，统一三级回退 TradingVue 期货→东方财富期货→新浪期货→本地库）；修复跨品种自动标注 key 冲突并自动迁移旧 key；前端来源标签/回退横幅/品种菜单/空态文案/测试与文档同步至 v0.12.0 | 已完成 |
 | M15 | v0.13.0：期货品种启用回放模拟交易（国际品种 USD/盎司、国内品种 CNY/手，图表持仓/成交标记与统计按币种显示，交易命令按品种隔离存储并迁移旧全局键）；回放中禁止直接切换起点（点击 K 线仅选择，需先退出回放防误触）；前端单测 31 项，版本统一 v0.13.0 | 已完成 |
+| M16 | v0.14.0：图表四角图标按钮改为 K 线窗口最大化开关（隐藏顶栏/页脚/侧栏、卡片铺满视口、ResizeObserver 重绘、fitContent 全部 K 线；再点或 Esc 还原并恢复最近 112 根视图），版本统一 v0.14.0 | 已完成 |
 
 ---
 
@@ -504,3 +507,4 @@ Al Brooks 的 5 分钟价格行为方法通过趋势/区间/突破的上下文�
 | v0.11.1 | 2026-12-26 | 中国期货数据源切换到更稳定的东方财富期货 5 分钟 `kline/get` 主源并保留新浪期货自动备用：`instruments.py` 新增 `_FUTURES_PRODUCTS` 与 `futures_eastmoney_secid`（上期所/上期能源/大商所/郑商所/中金所 38 个主连 → `113.aum`、`142.scm`、`115.SAM`、`220.IFM` 等；具体月份如 `RB2705` → `113.rb2705`、`SA2705` → `115.SA705`；无映射自定义代码回退新浪），`Instrument` 与 `Settings` 增加 `eastmoney_secid`，`provider` 改为 `eastmoney_futures` / `provider_label=东方财富期货`；`providers/cn_futures.py` 重写为东财主源（`ut/klt=5/fqt=1/beg/end/lmt`，全量约 4000 根、区间 `lmt=10000`，解析 `时间,开,收,高,低,量` 并校验 OHLC/去重/过滤未来行，复用 IPv4 直连助手）+ 新浪备用（原 JSONP 解析与占位行过滤）+ 本地库 `cn_futures_{SYMBOL}_5m_local.json`（自动迁移删除旧 `sina_futures_{SYMBOL}_5m_local.json`），统一 `meta`（`fetch_mode`/`sync_mode`/`fallback_used`/`primary_error`/`store_migrated`）；`market_data.py` 不再覆盖来源，回退时输出 `fallback=true` 与 `primary_errors`；`workbench_service.py` 按实际来源输出 `summary.provider_label`；前端来源 chip / 期货徽章 / 页脚 / 刷新按钮 title / 空态文案 / 品种菜单改为东方财富期货主源 + 新浪期货备用，回退时顶部横幅说明主源错误并 toast 提示；后端测试重写期货用例并新增映射、东财解析、参数校验、区间、旧库迁移、无 secid 回退等共 73 项；前后端与文档版本统一为 v0.11.1 |
 | v0.12.0 | 2026-12-26 | 接入 TradingVue 期货数据源并扩展中国期货目录：`instruments.py` 扩充为 `_FUTURES_PRODUCTS` 79 个主连（上期所 20、上期能源 5、大商所 23、郑商所 27、中金所 4），新增 `tradingvue_exchange/tradingvue_symbol` 与 `futures_tradingvue_code`（主连 `{代码}666`，郑商所大写；具体月份 `RB2705`→`rb2705`、`SA2705`→`SA2705`），70 个上期所/大商所/郑商所品种 `provider=tradingvue_futures`、9 个上期能源/中金所品种 `provider=eastmoney_futures`，`/api/instruments` 共 80 项；`config.py` 增加 `tradingvue_exchange/tradingvue_symbol`；`providers/cn_futures.py` 重写为 TradingVue 期货（`spechisperiodkline`，`select/period=5/code/type=min/exempt=0/dtbeocflag=open`，全量 `begin=-4000`、区间北京时间墙钟 `begin`/`end`，解析 `date,open,high,low,close,volume,tradeDay`、过滤未来/非法 OHLC/去重）→ 东方财富期货 → 新浪期货 → 本地累积库三级回退，输出 `primary_source/fallback_source/primary_error/sync_mode` 等；`market_data.py` 输出实际来源 `tradingvue_futures`/`eastmoney_futures`/`sina_futures` 与 `fallback`、`primary_errors`；`main.py` 版本 v0.12.0，`/api/health` 增 `futures_sources`；修复跨品种自动标注 `annotations.key` 冲突：`annotation_engine._make_key` 纳入 `symbol`（`sha1(symbol|origin|signal_ts|setup_code|direction|salt)`），`db._migrate_annotation_keys` 启动时迁移非手动旧 key；`workbench_service` 来源标签表 `TradingVue 期货/东方财富期货/新浪期货` 与 `instrument` 字段透传；前端 `App.tsx` 来源动态标签、分级回退横幅、空态/页脚/刷新 title、来源 chip，`InstrumentMenu` 分组与自定义合约文案，types 增字段；后端测试 79 项（新增 TradingVue 解析/参数/区间、三级回退、INE/CFFEX 东财主源、自定义回退、key 迁移与碰撞回归）、前端 29 项通过；README 与 PRD 同步 v0.12.0 |
 | v0.13.0 | 2026-12-26 | 期货品种启用回放模拟交易并支持多币种账户：`replayTrading.ts` 增加 `PaperCurrency` 与 `paperCurrencyFor`/`qtyUnitFor`（`xauusd`→USD/盎司、`cn_futures`→CNY/手），`evaluateTrading` 接受 `currency` 选项写入 `account.currency`，`tradesToCsv` 按币种/单位生成表头；交易命令按品种隔离存储 `gold-pa-replay-trading-v2:{SYMBOL}`（旧全局键一次性迁移到 `XAUUSD`）；`format.ts` 新增 `fmtMoney`/`signedMoney`；`TradeDock` 增加 `currency`/`qtyUnit` 属性并全品种渲染（移除期货说明提示条），`ChartPanel` 持仓/挂单/成交金额按账户币种显示，`App.tsx` 切换品种时保存/加载该品种交易命令、toast 数量单位随品种；回放防误触：`replayFromBar` 在回放中直接忽略、`handleBarClick` 点击 K 线仅选择不再切换回放起点，`ReplayBar`/`ChartPanel` 提示文案同步（需先退出回放再重新选择起点）；前端单测新增 2 项共 31 项（币种/CSV 表头），`npm run build` 通过；前后端与文档版本统一 v0.13.0 |
+| v0.14.0 | 2026-12-26 | K 线窗口最大化：`App.tsx` 新增 `chartMaximized` 状态与 `toggleChartMaximized`（隐藏页面 chrome，布局完成后重拟合），`.app-shell.chart-maximized` 样式让 `chart-card` 铺满视口并隐藏顶栏/页脚/侧栏，图表操作区四角图标按钮改为最大化/还原切换（高亮态 + 收拢图标 + 文案 `aria-label`/`title`/`aria-pressed`），支持 `Esc` 还原并恢复最近 112 根；`ChartPanel` 的 `viewRequest=all` 在下一帧补一次 `fitContent` 保证全窗口铺满；版本号、README、PRD 同步 v0.14.0 |
