@@ -194,3 +194,48 @@ def test_full_failure_without_local_store_raises(monkeypatch, tmp_path):
         tv.fetch_tradingvue_klines(settings, now=_bj_now(23, 20, 17))
     assert "TradingVue" in exc.value.message
     assert not (tmp_path / tv.STORE_FILE).exists()
+
+
+def test_range_fetch_uses_begin_end_wall_clock_and_includes_warmup(monkeypatch, tmp_path):
+    settings = replace(get_settings(), cache_dir=tmp_path)
+    last_athens = datetime(2026, 12, 10, 10, 0)
+    calls: list[dict[str, str]] = []
+
+    def fake_get(params, timeout=12.0):
+        calls.append(dict(params))
+        return _payload(_athens_bars(last_athens, 380))
+
+    monkeypatch.setattr(tv, "_http_get_json", fake_get)
+    start = datetime(2026, 12, 10, 9, 0, tzinfo=BJ).astimezone(timezone.utc)
+    end = datetime(2026, 12, 10, 15, 0, tzinfo=BJ).astimezone(timezone.utc)
+    rows, meta = tv.fetch_tradingvue_klines(settings, start_utc=start, end_utc=end)
+
+    assert len(calls) == 1
+    # Warm-up starts one day earlier minus a 15m margin; end has a 15m margin too.
+    assert calls[0]["begin"] == "20261209024500"
+    assert calls[0]["end"] == "20261210091500"
+    times = [r["time"] for r in rows]
+    assert times == sorted(times)
+    assert times[0] == "2026-12-09 09:00"
+    assert times[-1] == "2026-12-10 15:00"
+    assert meta["from_cache"] is False
+    assert meta["meta"]["sync_mode"] == "range"
+    assert meta["meta"]["range_request"] == {"begin": "20261209024500", "end": "20261210091500"}
+    in_range = [t for t in times if "2026-12-10 09:00" <= t <= "2026-12-10 15:00"]
+    assert meta["meta"]["range_bars"] == len(in_range) and len(in_range) > 0
+    assert meta["meta"]["warmup_bars"] == len(times) - len(in_range)
+    assert (tmp_path / tv.STORE_FILE).exists()
+
+
+def test_range_fetch_empty_result_raises_data_empty_range(monkeypatch, tmp_path):
+    settings = replace(get_settings(), cache_dir=tmp_path)
+
+    def fake_get(params, timeout=12.0):
+        return _payload(_athens_bars(datetime(2026, 12, 1, 10, 0), 6))
+
+    monkeypatch.setattr(tv, "_http_get_json", fake_get)
+    start = datetime(2026, 12, 10, 9, 0, tzinfo=BJ).astimezone(timezone.utc)
+    end = datetime(2026, 12, 10, 15, 0, tzinfo=BJ).astimezone(timezone.utc)
+    with pytest.raises(DataFetchError) as exc:
+        tv.fetch_tradingvue_klines(settings, start_utc=start, end_utc=end)
+    assert exc.value.code == "DATA_EMPTY_RANGE"

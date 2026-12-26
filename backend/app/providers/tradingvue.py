@@ -29,6 +29,8 @@ SYMBOL_NAME = "黄金现货/美元"
 
 STORE_FILE = "tradingvue_X_GOLD_5m_local.json"
 FULL_BARS = 1500          # ~5.4 trading days, enough for the last 3 sessions
+RANGE_PRE_BUFFER = timedelta(days=1)   # extra history to warm up indicators
+RANGE_POST_BUFFER = timedelta(minutes=15)
 MAX_DELTA_BARS = 288      # one day of 5m bars, caps catch-up requests
 MIN_DELTA_BARS = 6
 DELTA_OVERLAP_BARS = 3    # re-fetch a few bars to refresh the in-progress bar
@@ -165,6 +167,28 @@ def _request_params(limit: int) -> dict[str, str]:
         "exempt": "0",
         "dtbeocflag": "open",
         "begin": f"-{int(limit)}",
+    }
+
+
+def _athens_wall(dt_utc: datetime) -> str:
+    """UTC instant -> exchange wall-clock token accepted by TradingVue range params."""
+    return dt_utc.astimezone(ATHENS_TZ).strftime("%Y%m%d%H%M%S")
+
+
+def _beijing_key(dt_utc: datetime) -> str:
+    return dt_utc.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M")
+
+
+def _range_params(start_utc: datetime, end_utc: datetime) -> dict[str, str]:
+    return {
+        "select": SELECT_FIELDS,
+        "period": "5",
+        "code": SYMBOL,
+        "type": "min",
+        "exempt": "0",
+        "dtbeocflag": "open",
+        "begin": _athens_wall(start_utc),
+        "end": _athens_wall(end_utc),
     }
 
 
@@ -315,13 +339,147 @@ def _store_meta_update(store: dict[str, Any], new_meta: dict[str, Any]) -> None:
     store["meta"] = merged
 
 
+def _fetch_tradingvue_range(
+    settings: Settings,
+    start_utc: datetime,
+    end_utc: datetime,
+    now_utc: datetime,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Pull an explicit historical window with a one-day warm-up prefix."""
+    start_utc = start_utc.astimezone(timezone.utc)
+    end_utc = end_utc.astimezone(timezone.utc)
+    settings.cache_dir.mkdir(parents=True, exist_ok=True)
+    store = _read_store(_store_path(settings))
+    errors: list[str] = []
+
+    warmup_start = start_utc - RANGE_PRE_BUFFER
+    range_start_bj = _beijing_key(start_utc)
+    range_end_bj = _beijing_key(end_utc)
+    warmup_bj = _beijing_key(warmup_start)
+
+    def _slice(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        in_range = [r for r in rows if range_start_bj <= str(r["time"]) <= range_end_bj]
+        out = [r for r in rows if warmup_bj <= str(r["time"]) <= range_end_bj]
+        return out, in_range
+
+    def _cache_result() -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+        if not (store and store["rows"]):
+            return None
+        out_rows, range_rows = _slice(store["rows"])
+        if not range_rows:
+            return None
+        meta = dict(store.get("meta") or {})
+        meta.update(
+            {
+                "provider": PROVIDER_NAME,
+                "fetch_mode": "tradingvue_5m",
+                "origin_mode": store.get("origin_mode"),
+                "sync_mode": "range_cache",
+                "cache_reason": "network_error",
+                "endpoint": KLINE_PATH,
+                "range_requested": {"start_utc": start_utc.isoformat(), "end_utc": end_utc.isoformat()},
+                "range_bars": len(range_rows),
+                "warmup_bars": len(out_rows) - len(range_rows),
+                "local_bar_count": len(store["rows"]),
+                "local_updated_at": store.get("fetched_at"),
+                "note": "所选时间范围的请求失败或处于退避期，已使用本地已保存的同区间 K 线",
+            }
+        )
+        return out_rows, {
+            "from_cache": True,
+            "cache_reason": "network_error",
+            "fetched_at": store.get("fetched_at") or _now_iso(now_utc),
+            "meta": meta,
+            "errors": list(errors),
+        }
+
+    try:
+        params = _range_params(warmup_start - RANGE_POST_BUFFER, end_utc + RANGE_POST_BUFFER)
+        payload = _http_get_json(params)
+        raw_rows, tv_meta = _parse_payload(payload)
+        rows = _clean_rows(raw_rows)
+        out_rows, range_rows = _slice(rows)
+        if not range_rows:
+            raise DataFetchError("所选时间范围内没有 TradingVue K 线数据（可能处于休市时段）", "DATA_EMPTY_RANGE")
+        fetched_at = _now_iso(now_utc)
+        if store and store["rows"]:
+            merged, added, updated = _merge_rows(store["rows"], rows)
+            store["rows"] = merged
+            _store_meta_update(store, tv_meta)
+            store["fetched_at"] = fetched_at
+            store["last_attempt_at"] = fetched_at
+            store["failure_streak"] = 0
+            origin_mode = store.get("origin_mode")
+        else:
+            store = _new_store(out_rows, tv_meta, now_utc, settings)
+            store["origin_mode"] = "range_only"
+            store["next_check_at"] = None
+            added, updated = len(out_rows), 0
+            origin_mode = "range_only"
+        _save_store(settings, store)
+        _write_json(
+            settings.cache_dir / "tradingvue_X_GOLD_5m_range_last_response.json",
+            {
+                "fetched_at": fetched_at,
+                "request": params,
+                "meta": {**tv_meta, "fetch_mode": "tradingvue_5m_range"},
+                "payload": payload,
+            },
+        )
+        meta = {
+            **store.get("meta", {}),
+            "provider": PROVIDER_NAME,
+            "fetch_mode": "tradingvue_5m",
+            "origin_mode": origin_mode,
+            "sync_mode": "range",
+            "cache_reason": None,
+            "endpoint": KLINE_PATH,
+            "range_requested": {"start_utc": start_utc.isoformat(), "end_utc": end_utc.isoformat()},
+            "range_request": {"begin": params["begin"], "end": params["end"]},
+            "bars_received": len(rows),
+            "range_bars": len(range_rows),
+            "warmup_bars": len(out_rows) - len(range_rows),
+            "bars_added": added,
+            "bars_updated": updated,
+            "local_bar_count": len(store["rows"]),
+            "local_updated_at": fetched_at,
+            "local_last_bar": store["rows"][-1]["time"] if store["rows"] else None,
+            "next_check_at": store.get("next_check_at"),
+        }
+        return out_rows, {
+            "from_cache": False,
+            "cache_reason": None,
+            "fetched_at": fetched_at,
+            "meta": meta,
+            "errors": errors,
+        }
+    except Exception as exc:  # noqa: BLE001
+        error_text = f"{type(exc).__name__}: {str(exc)[:180]}"
+        errors.append(f"TradingVue 指定区间请求失败: {error_text}")
+        cached = _cache_result()
+        if cached is not None:
+            return cached
+        code = "DATA_EMPTY_RANGE" if isinstance(exc, DataFetchError) and exc.code == "DATA_EMPTY_RANGE" else "DATA_FETCH_FAILED"
+        raise DataFetchError(
+            f"无法抓取所选时间范围（北京时间 {range_start_bj} ~ {range_end_bj}）：{error_text}",
+            code,
+        ) from exc
+
+
 def fetch_tradingvue_klines(
     settings: Settings,
     force_refresh: bool = False,
     now: datetime | None = None,
+    start_utc: datetime | None = None,
+    end_utc: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Fetch XAUUSD 5-minute bars from TradingVue (X:GOLD) with local-first sync.
 
+    When ``start_utc`` and ``end_utc`` are given, a historical window is pulled
+    directly from TradingVue using ``begin``/``end`` exchange-wall-clock tokens;
+    a one-day warm-up prefix is included (and merged into the local store) but
+    the workbench only displays the requested range.
+    
     1. First success (or ``force_refresh``): pull the latest ``FULL_BARS`` bars
        and save them to ``data/cache/tradingvue_X_GOLD_5m_local.json``.
     2. Later calls: only request the missing tail (``begin=-N``), merge it into
@@ -332,11 +490,13 @@ def fetch_tradingvue_klines(
        of failing the whole refresh (only raise when no local store exists).
     """
     now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if start_utc is not None and end_utc is not None:
+        return _fetch_tradingvue_range(settings, start_utc, end_utc, now_utc)
     settings.cache_dir.mkdir(parents=True, exist_ok=True)
     store = _read_store(_store_path(settings))
     errors: list[str] = []
 
-    if store and store["rows"] and not force_refresh:
+    if store and store["rows"] and not force_refresh and store.get("origin_mode") != "range_only":
         rows = store["rows"]
         last_time = str(rows[-1]["time"])
         last_beijing = datetime.strptime(last_time, "%Y-%m-%d %H:%M").replace(tzinfo=BEIJING_TZ)

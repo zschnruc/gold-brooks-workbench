@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..config import Settings
@@ -29,6 +29,48 @@ class NormalizedData:
     warnings: list[str] = field(default_factory=list)
 
 
+RANGE_MAX_DAYS = 31
+
+
+def parse_beijing_datetime(text: str) -> datetime:
+    """Parse a user supplied time as Beijing wall time unless an offset is given."""
+    raw = str(text or "").strip()
+    if not raw:
+        raise ValueError("时间不能为空")
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError as exc:
+        raise ValueError("时间格式无效，请使用 YYYY-MM-DDTHH:MM（北京时间）") from exc
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=SHANGHAI)
+    else:
+        dt = dt.astimezone(SHANGHAI)
+    return dt.astimezone(timezone.utc)
+
+
+def resolve_fetch_range(start: str, end: str, now: datetime | None = None) -> tuple[datetime, datetime]:
+    """Validate a custom fetch window given in Beijing time.
+
+    Returns inclusive ``(start_utc, end_utc)``. Times in the future are clamped to
+    ``now`` so callers can pick "today 23:59" without getting an error.
+    """
+    start_utc = parse_beijing_datetime(start)
+    end_utc = parse_beijing_datetime(end)
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if end_utc > now_utc:
+        end_utc = now_utc
+    if end_utc <= start_utc:
+        raise ValueError("结束时间必须晚于开始时间，且开始时间不能晚于当前时间")
+    span = end_utc - start_utc
+    if span > timedelta(days=RANGE_MAX_DAYS):
+        raise ValueError(f"自定义时间范围最长支持 {RANGE_MAX_DAYS} 天，请缩短范围后重试")
+    if span < timedelta(minutes=5):
+        raise ValueError("时间范围至少需要 5 分钟")
+    return start_utc, end_utc
+
+
 def _valid_ohlc(open_: float, high: float, low: float, close: float) -> bool:
     if not all(math.isfinite(v) and v > 0 for v in (open_, high, low, close)):
         return False
@@ -52,10 +94,15 @@ def normalize_raw_rows(
     source: str = "eastmoney",
     days: int | None = None,
     now: datetime | None = None,
+    start_utc: datetime | None = None,
+    end_utc: datetime | None = None,
 ) -> NormalizedData:
     """Normalize provider rows into workbench bars.
 
     raw row keys: time (Beijing wall time), open, high, low, close, volume.
+    When ``start_utc`` / ``end_utc`` are provided, the display window is that
+    exact time range (inclusive); otherwise the last ``days`` natural days win.
+    All valid rows stay in ``bars`` so earlier rows can warm up the analyzer.
     """
     days = days or settings.default_days
     now = now or datetime.now(timezone.utc)
@@ -101,9 +148,16 @@ def normalize_raw_rows(
         b.index = i
 
     sessions_all = sorted({b.session_date for b in all_bars})
-    display_sessions_list = sessions_all[-days:]
-    display_set = set(display_sessions_list)
-    display_bars = [b for b in all_bars if b.session_date in display_set]
+    if start_utc is not None and end_utc is not None:
+        display_bars = [b for b in all_bars if start_utc <= b.ts_utc <= end_utc]
+        if not display_bars:
+            raise DataFetchError("所选时间范围内没有 K 线数据（可能处于休市时段），请调整时间范围后重试", "DATA_EMPTY_RANGE")
+        display_sessions_list = sorted({b.session_date for b in display_bars})
+        display_set = set(display_sessions_list)
+    else:
+        display_sessions_list = sessions_all[-days:]
+        display_set = set(display_sessions_list)
+        display_bars = [b for b in all_bars if b.session_date in display_set]
 
     gaps = compute_gaps(
         [

@@ -142,6 +142,10 @@ export interface Summary {
   incomplete_count: number;
   latest_market_cycle?: string;
   analyzer_version?: string;
+  range_mode?: "days" | "custom";
+  range_start_utc?: string | null;
+  range_end_utc?: string | null;
+  requested_days?: number | null;
   gaps?: Gap[];
   error?: string;
 }
@@ -207,6 +211,8 @@ export interface Workbench {
     fetch_errors: string[];
     meta?: Record<string, unknown>;
     generated_annotations: number;
+    range_start_utc?: string | null;
+    range_end_utc?: string | null;
   };
 }
 

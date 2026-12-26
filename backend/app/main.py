@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,9 @@ from .db import get_conn, init_db
 from .providers.eastmoney import DataFetchError
 from .providers.market_data import fetch_market_data
 from .services.annotation_engine import AnnotationValidationError
+from .services.data_service import resolve_fetch_range
 from .services.export import export_csv, export_json
+from .services.sessions import SHANGHAI
 from .services.workbench_service import (
     NotFoundError,
     create_manual_annotation,
@@ -29,7 +32,7 @@ from .services.workbench_service import (
     update_annotation,
 )
 
-app = FastAPI(title="Gold Brooks Workbench", version="0.9.0")
+app = FastAPI(title="Gold Brooks Workbench", version="0.10.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -76,8 +79,11 @@ async def _not_found_handler(_: Request, exc: NotFoundError) -> JSONResponse:
 # Request models
 # ---------------------------------------------------------------------------
 class FetchRequest(BaseModel):
-    days: int = Field(default=3, ge=1, le=10)
+    days: int = Field(default=3, ge=1, le=30)
     force_refresh: bool = False
+    # Optional custom fetch window in Beijing time (YYYY-MM-DDTHH:MM). Both must be set.
+    start: str | None = None
+    end: str | None = None
 
 
 class ManualAnnotationRequest(BaseModel):
@@ -136,10 +142,37 @@ _fetch_lock = threading.Lock()
 
 
 @app.post("/api/data/fetch")
-def data_fetch(req: FetchRequest) -> dict[str, Any]:
+def data_fetch(req: FetchRequest) -> Any:
     settings = get_settings()
+    has_start = req.start is not None and req.start.strip() != ""
+    has_end = req.end is not None and req.end.strip() != ""
+    if has_start != has_end:
+        return _error(422, "INVALID_RANGE", "自定义时间范围需要同时提供开始时间与结束时间（北京时间）")
+    start_utc: datetime | None = None
+    end_utc: datetime | None = None
+    if has_start and has_end:
+        try:
+            start_utc, end_utc = resolve_fetch_range(req.start or "", req.end or "")
+        except ValueError as exc:
+            return _error(422, "INVALID_RANGE", str(exc))
+    elif req.days > 5:
+        # The providers' rolling stores only cover ~5 trading days, so wider
+        # "last N days" requests are served by the explicit range endpoint.
+        now_utc = datetime.now(timezone.utc)
+        now_bj = now_utc.astimezone(SHANGHAI)
+        start_bj = now_bj.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=req.days - 1)
+        start_utc = start_bj.astimezone(timezone.utc)
+        end_utc = now_utc
     with _fetch_lock:
-        raw_rows, meta = fetch_market_data(settings, force_refresh=req.force_refresh)
+        if start_utc is not None and end_utc is not None:
+            raw_rows, meta = fetch_market_data(
+                settings,
+                force_refresh=req.force_refresh,
+                start_utc=start_utc,
+                end_utc=end_utc,
+            )
+        else:
+            raw_rows, meta = fetch_market_data(settings, force_refresh=req.force_refresh)
         return ingest_raw_rows(
             raw_rows,
             meta.get("source") or "eastmoney",
@@ -148,8 +181,10 @@ def data_fetch(req: FetchRequest) -> dict[str, Any]:
             fetched_at=meta.get("fetched_at"),
             meta=meta.get("meta"),
             fetch_errors=meta.get("errors"),
-            days=req.days,
+            days=None if has_start else req.days,
             cache_reason=meta.get("cache_reason"),
+            start_utc=start_utc,
+            end_utc=end_utc,
         )
 
 

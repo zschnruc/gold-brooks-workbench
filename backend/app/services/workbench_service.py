@@ -154,10 +154,19 @@ def ingest_raw_rows(
     fetch_errors: list[str] | None = None,
     days: int | None = None,
     cache_reason: str | None = None,
+    start_utc: datetime | None = None,
+    end_utc: datetime | None = None,
 ) -> dict[str, Any]:
     settings = settings or get_settings()
     init_db(settings.db_path)
-    normalized: NormalizedData = normalize_raw_rows(raw_rows, settings, source=source, days=days)
+    normalized: NormalizedData = normalize_raw_rows(
+        raw_rows,
+        settings,
+        source=source,
+        days=days,
+        start_utc=start_utc,
+        end_utc=end_utc,
+    )
     fetched_at = fetched_at or _now_iso()
     now = _now_iso()
 
@@ -181,20 +190,28 @@ def ingest_raw_rows(
                 """
                 INSERT INTO fetch_runs (started_at, finished_at, status, source, symbol, interval,
                     sessions_json, bar_count, gap_count, intraday_gap_count, incomplete_count,
-                    data_hash, error_message, from_cache)
-                VALUES (?, ?, 'success', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    data_hash, error_message, from_cache, range_start_utc, range_end_utc, range_days)
+                VALUES (?, ?, 'success', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fetched_at, now, source, settings.symbol, settings.interval,
                     json.dumps(normalized.sessions, ensure_ascii=False),
                     len(normalized.display_bars), len(normalized.gaps), len(normalized.intraday_gaps),
                     normalized.incomplete_count, normalized.data_hash, None, 1 if from_cache else 0,
+                    iso_utc(start_utc) if start_utc is not None else None,
+                    iso_utc(end_utc) if end_utc is not None else None,
+                    days if days is not None else (None if start_utc is not None else settings.default_days),
                 ),
             )
 
             complete = _complete_bars(normalized.bars)
             analysis = analyze_bars_v2(complete, settings)
             generated = generate_rule_annotations(analysis, normalized.display_sessions, settings, normalized.data_hash)
+            if start_utc is not None and end_utc is not None:
+                generated = [
+                    a for a in generated
+                    if start_utc <= parse_iso_utc(a["signal_bar_ts"]) <= end_utc
+                ]
             _upsert_auto_annotations(conn, generated, settings)
     finally:
         conn.close()
@@ -212,6 +229,8 @@ def ingest_raw_rows(
         "fetch_errors": fetch_errors or [],
         "meta": meta or {},
         "generated_annotations": len(generated),
+        "range_start_utc": iso_utc(start_utc) if start_utc is not None else None,
+        "range_end_utc": iso_utc(end_utc) if end_utc is not None else None,
     }
     _ = now
     return result
@@ -254,6 +273,10 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
                     "intraday_gap_count": 0,
                     "gap_count": 0,
                     "incomplete_count": 0,
+                    "range_mode": "days",
+                    "range_start_utc": None,
+                    "range_end_utc": None,
+                    "requested_days": None,
                 },
                 "bars": [],
                 "swing_highs": [],
@@ -267,18 +290,36 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
             }
 
         all_sessions = sorted({b.session_date for b in all_bars})
-        display_sessions = None
-        if latest_run and latest_run.get("sessions_json"):
+        range_start: datetime | None = None
+        range_end: datetime | None = None
+        if latest_run:
             try:
-                run_sessions = [s for s in json.loads(latest_run["sessions_json"]) if s in all_sessions]
-                if run_sessions:
-                    display_sessions = run_sessions
-            except (TypeError, json.JSONDecodeError):
-                display_sessions = None
-        if not display_sessions:
-            display_sessions = all_sessions[-settings.default_days:]
-        display_set = set(display_sessions)
-        display_bars = [b for b in all_bars if b.session_date in display_set]
+                if latest_run.get("range_start_utc") and latest_run.get("range_end_utc"):
+                    range_start = parse_iso_utc(latest_run["range_start_utc"])
+                    range_end = parse_iso_utc(latest_run["range_end_utc"])
+            except (TypeError, ValueError):
+                range_start = range_end = None
+        display_sessions = None
+        if range_start is not None and range_end is not None:
+            display_bars = [b for b in all_bars if range_start <= b.ts_utc <= range_end]
+            if display_bars:
+                display_sessions = sorted({b.session_date for b in display_bars})
+            else:
+                range_start = range_end = None
+        if range_start is None or range_end is None:
+            if latest_run and latest_run.get("sessions_json"):
+                try:
+                    run_sessions = [s for s in json.loads(latest_run["sessions_json"]) if s in all_sessions]
+                    if run_sessions:
+                        display_sessions = run_sessions
+                except (TypeError, json.JSONDecodeError):
+                    display_sessions = None
+            if not display_sessions:
+                display_sessions = all_sessions[-settings.default_days:]
+            display_set = set(display_sessions)
+            display_bars = [b for b in all_bars if b.session_date in display_set]
+        else:
+            display_set = set(display_sessions or [])
 
         complete = _complete_bars(all_bars)
         analysis = analyze_bars_v2(complete, settings)
@@ -334,6 +375,13 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
                 continue
             if d.get("session_date") not in display_set:
                 continue
+            if range_start is not None and range_end is not None:
+                try:
+                    sig_ts = parse_iso_utc(d.get("signal_bar_ts") or "")
+                except (TypeError, ValueError):
+                    continue
+                if not (range_start <= sig_ts <= range_end):
+                    continue
             pub = _public_annotation(d)
             try:
                 pub["gold_session"] = gold_session_for(parse_iso_utc(pub["signal_bar_ts"]))
@@ -402,6 +450,18 @@ def load_workbench(settings: Settings | None = None) -> dict[str, Any]:
             "incomplete_count": incomplete_count,
             "latest_market_cycle": analysis.latest_market_cycle,
             "analyzer_version": ANALYZER_VERSION,
+            "range_mode": (
+                "custom"
+                if (range_start is not None and range_end is not None and not (latest_run and latest_run.get("range_days") is not None))
+                else "days"
+            ),
+            "range_start_utc": iso_utc(range_start) if range_start is not None else None,
+            "range_end_utc": iso_utc(range_end) if range_end is not None else None,
+            "requested_days": (
+                int(latest_run["range_days"])
+                if latest_run and latest_run.get("range_days") is not None
+                else (len(display_sessions) if range_start is None else None)
+            ),
             "gaps": gaps,
         }
 

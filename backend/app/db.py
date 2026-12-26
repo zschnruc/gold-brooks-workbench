@@ -22,7 +22,10 @@ CREATE TABLE IF NOT EXISTS fetch_runs (
     incomplete_count INTEGER DEFAULT 0,
     data_hash TEXT,
     error_message TEXT,
-    from_cache INTEGER DEFAULT 0
+    from_cache INTEGER DEFAULT 0,
+    range_start_utc TEXT,
+    range_end_utc TEXT,
+    range_days INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS bars (
@@ -102,10 +105,27 @@ def get_conn(db_path: Path | str | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
+    """Additive migration for older local SQLite files."""
+    existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    for name, decl in columns.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     conn = get_conn(db_path)
     try:
         conn.executescript(SCHEMA)
+        _ensure_columns(
+            conn,
+            "fetch_runs",
+            {
+                "range_start_utc": "TEXT",
+                "range_end_utc": "TEXT",
+                "range_days": "INTEGER",
+            },
+        )
         conn.commit()
     finally:
         conn.close()

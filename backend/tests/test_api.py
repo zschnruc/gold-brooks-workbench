@@ -249,3 +249,81 @@ def test_concurrent_refresh_requests_are_serialized(client, monkeypatch):
     assert state["calls"] == 4
     assert state["max_active"] == 1
     assert all(r["has_data"] is True for r in results)
+
+
+def test_custom_range_fetch_filters_display_and_validates(client, monkeypatch):
+    import json
+    from datetime import datetime, timezone
+
+    from app.services.demo_data import generate_demo_raw_rows
+
+    calls = []
+
+    def fake_fetch(settings, force_refresh=False, start_utc=None, end_utc=None):
+        calls.append((force_refresh, start_utc, end_utc))
+        return (
+            generate_demo_raw_rows(),
+            {
+                "source": "tradingvue",
+                "fallback": False,
+                "from_cache": False,
+                "fetched_at": "2026-12-26T06:00:00Z",
+                "meta": {"sync_mode": "range"},
+                "errors": [],
+                "primary_errors": [],
+            },
+        )
+
+    monkeypatch.setattr("app.main.fetch_market_data", fake_fetch)
+    start_s = "2026-12-18T09:00"
+    end_s = "2026-12-18T15:00"
+    r = client.post("/api/data/fetch", json={"start": start_s, "end": end_s, "force_refresh": True})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert calls == [
+        (
+            True,
+            datetime(2026, 12, 18, 1, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 18, 7, 0, tzinfo=timezone.utc),
+        )
+    ]
+    summary = data["summary"]
+    assert summary["range_mode"] == "custom"
+    assert summary["range_start_utc"] == "2026-12-18T01:00:00Z"
+    assert summary["range_end_utc"] == "2026-12-18T07:00:00Z"
+    assert summary["sessions"] == ["2026-12-18"]
+    assert summary["bar_count"] == 73  # 09:00..15:00 inclusive, one 5m bar each
+    bars = data["bars"]
+    assert bars[0]["ts"] == "2026-12-18T01:00:00Z"
+    assert bars[-1]["ts"] == "2026-12-18T07:00:00Z"
+    assert all("2026-12-18T01:00:00Z" <= b["ts"] <= "2026-12-18T07:00:00Z" for b in bars)
+    assert data["ingest"]["range_start_utc"] == "2026-12-18T01:00:00Z"
+    assert data["ingest"]["range_end_utc"] == "2026-12-18T07:00:00Z"
+    # Annotations generated for this window must stay inside it.
+    assert all("2026-12-18T01:00:00Z" <= a["signal_bar_ts"] <= "2026-12-18T07:00:00Z" for a in data["annotations"])
+    # Persisted workbench reloads the same custom window.
+    wb = client.get("/api/workbench").json()
+    assert wb["summary"]["range_mode"] == "custom"
+    assert wb["summary"]["bar_count"] == 73
+    assert wb["summary"]["sessions"] == ["2026-12-18"]
+
+    # Validation errors use a readable 422.
+    bad_payloads = [
+        {"start": start_s},
+        {"end": end_s},
+        {"start": "2026-12-18T15:00", "end": "2026-12-18T09:00"},
+        {"start": "2026-11-01T00:00", "end": "2026-12-18T15:00"},
+        {"start": "not-a-time", "end": end_s},
+    ]
+    for payload in bad_payloads:
+        rr = client.post("/api/data/fetch", json=payload)
+        assert rr.status_code == 422, (payload, rr.text)
+        assert rr.json()["error"]["code"] == "INVALID_RANGE"
+
+    # A range without any bars in the fetched rows fails cleanly.
+    rr = client.post("/api/data/fetch", json={"start": "2026-12-24T09:00", "end": "2026-12-24T15:00"})
+    assert rr.status_code == 502
+    assert rr.json()["error"]["code"] == "DATA_EMPTY_RANGE"
+    # The failed attempt must not wipe the previously loaded bars.
+    wb = client.get("/api/workbench").json()
+    assert wb["summary"]["bar_count"] == 73

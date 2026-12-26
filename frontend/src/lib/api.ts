@@ -53,6 +53,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ days, force_refresh: forceRefresh }),
     }),
+  fetchRange: (start: string, end: string, forceRefresh = false) =>
+    request<Workbench>("/api/data/fetch", {
+      method: "POST",
+      body: JSON.stringify({ start, end, force_refresh: forceRefresh }),
+    }),
   loadDemo: () => request<Workbench>("/api/data/demo", { method: "POST" }),
   patchAnnotation: (id: number, payload: Record<string, unknown>) =>
     request<Annotation>(`/api/annotations/${id}`, {

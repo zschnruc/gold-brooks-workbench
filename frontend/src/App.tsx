@@ -5,6 +5,8 @@ import AnnotationDetail from "./components/AnnotationDetail";
 import NewAnnotationModal from "./components/NewAnnotationModal";
 import ReplayBar from "./components/ReplayBar";
 import TradeDock, { initialDockExpanded } from "./components/TradeDock";
+import FetchRangeMenu from "./components/FetchRangeMenu";
+import LayersMenu from "./components/LayersMenu";
 import StatsPanel from "./components/StatsPanel";
 import RulesPanel from "./components/RulesPanel";
 import ContextPanel from "./components/ContextPanel";
@@ -45,6 +47,8 @@ import {
   type Side,
   type TradeCommand,
 } from "./lib/replayTrading";
+import { loadFetchRange, rangeLabel, saveFetchRange, type FetchRange } from "./lib/fetchRange";
+import { loadChartLayers, saveChartLayers, type ChartLayers } from "./lib/chartLayers";
 import type {
   Annotation,
   Bar,
@@ -52,8 +56,7 @@ import type {
   PublicConfig,
   SessionFilter,
   Stats,
-  StatusFilter,
-  Summary,
+  StatusFilter,  Summary,
   Workbench,
 } from "./types";
 
@@ -98,10 +101,12 @@ function errMsg(e: unknown): string {
 
 function EmptyState({
   fetching,
+  fetchLabel,
   onFetch,
   onDemo,
 }: {
   fetching: boolean;
+  fetchLabel: string;
   onFetch: () => void;
   onDemo: () => void;
 }) {
@@ -110,18 +115,18 @@ function EmptyState({
       <div className="empty-copy">
         <div className="eyebrow">XAUUSD · 5 MIN · AL BROOKS</div>
         <h2>
-          把三个交易日的黄金 5 分钟图，
+          把所选时间段的黄金 5 分钟图，
           <br />
           变成可审核的价格行为标注。
         </h2>
         <p>
-          手动抓取 XAUUSD 最近 3 个<strong>北京时间自然日</strong>的 5 分钟 K 线。规则引擎按
+          手动抓取 XAUUSD 5 分钟 K 线并做规则分析。默认抓取最近 3 个<strong>北京时间自然日</strong>，也可以在右上角「时间范围」选择最近 1–30 天，或指定任意北京时间的起止区间（最长 31 天）。规则引擎按
           <code>pa_analyzer.py</code> 的逻辑识别 H/L 计数、楔形、摆动点与市场周期，并补全触发、止损与目标；你可以逐条确认、驳回、修改，或手动新增标注。
         </p>
         <div className="empty-actions">
           <button className="btn btn-primary btn-lg" onClick={onFetch} disabled={fetching}>
             <RefreshIcon size={16} className={fetching ? "spin" : ""} />
-            {fetching ? "正在抓取…" : "抓取最近 3 个交易日"}
+            {fetching ? "正在抓取…" : fetchLabel}
           </button>
           <button className="btn btn-ghost btn-lg" onClick={onDemo} disabled={fetching}>
             <DatabaseIcon size={16} /> 加载演示数据
@@ -231,15 +236,6 @@ function PriceHeader({
   );
 }
 
-function Toggle({ active, label, onClick, title }: { active: boolean; label: string; onClick: () => void; title?: string }) {
-  return (
-    <button type="button" className={`toggle ${active ? "active" : ""}`} onClick={onClick} title={title} aria-pressed={active}>
-      <span className="toggle-dot" />
-      {label}
-    </button>
-  );
-}
-
 function App() {
   const [wb, setWb] = useState<Workbench | null>(null);
   const [loading, setLoading] = useState(true);
@@ -252,9 +248,7 @@ function App() {
   const [directionFilter, setDirectionFilter] = useState<DirectionFilter>(DEFAULT_DIRECTION);
   const [setupFilter, setSetupFilter] = useState<string>(DEFAULT_SETUP);
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>(initialSessionFilter);
-  const [showEma, setShowEma] = useState(true);
-  const [showSwings, setShowSwings] = useState(false);
-  const [showWedges, setShowWedges] = useState(true);
+  const [chartLayers, setChartLayers] = useState<ChartLayers>(loadChartLayers);
   const [viewRequest, setViewRequest] = useState<{ mode: "recent" | "all"; token: number } | null>(null);
   const [replayActive, setReplayActive] = useState(initialReplayActive);
   const [replayPlaying, setReplayPlaying] = useState(initialReplayActive);
@@ -265,6 +259,7 @@ function App() {
   const [modalBar, setModalBar] = useState<Bar | null>(null);
   const [tradeCommands, setTradeCommands] = useState<TradeCommand[]>(loadTradeCommands);
   const [tradeExpanded, setTradeExpanded] = useState<boolean>(initialDockExpanded);
+  const [fetchRange, setFetchRange] = useState<FetchRange>(loadFetchRange);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast>(null);
   const [demoLoading, setDemoLoading] = useState(false);
@@ -284,6 +279,10 @@ function App() {
   useEffect(() => {
     saveTradeCommands(tradeCommands);
   }, [tradeCommands]);
+
+  useEffect(() => {
+    saveChartLayers(chartLayers);
+  }, [chartLayers]);
 
   useEffect(() => {
     try {
@@ -412,31 +411,50 @@ function App() {
     [showToast]
   );
 
-  const handleFetch = useCallback(async () => {
-    if (fetching) return;
-    setFetching(true);
-    setBanner(null);
-    try {
-      const data = await api.fetchData(3, false);
-      afterDataLoaded(data, {
-        cached: Boolean(data.ingest?.from_cache),
-        cacheReason: typeof data.ingest?.cache_reason === "string" ? data.ingest.cache_reason : undefined,
-        fallback: data.summary.source === "eastmoney" || data.summary.source === "cnbc",
-        source: data.summary.source ?? undefined,
-        eastmoneyMode: typeof data.ingest?.meta?.fetch_mode === "string" ? data.ingest.meta.fetch_mode : undefined,
-        syncMode: typeof data.ingest?.meta?.sync_mode === "string" ? data.ingest.meta.sync_mode : undefined,
-        barsAdded: typeof data.ingest?.meta?.bars_added === "number" ? data.ingest.meta.bars_added : undefined,
-        deltaRequested:
-          typeof data.ingest?.meta?.delta_requested === "number" ? data.ingest.meta.delta_requested : undefined,
-      });
-    } catch (e) {
-      const msg = errMsg(e);
-      setBanner({ type: "error", message: msg });
-      showToast({ type: "error", message: "抓取数据失败，请查看提示" });
-    } finally {
-      setFetching(false);
-    }
-  }, [fetching, afterDataLoaded, showToast]);
+  const handleFetchWithRange = useCallback(
+    async (range: FetchRange) => {
+      if (fetching) return;
+      setFetching(true);
+      setBanner(null);
+      try {
+        const data =
+          range.mode === "days"
+            ? await api.fetchData(range.days, false)
+            : await api.fetchRange(range.start, range.end, false);
+        afterDataLoaded(data, {
+          cached: Boolean(data.ingest?.from_cache),
+          cacheReason: typeof data.ingest?.cache_reason === "string" ? data.ingest.cache_reason : undefined,
+          fallback: data.summary.source === "eastmoney" || data.summary.source === "cnbc",
+          source: data.summary.source ?? undefined,
+          eastmoneyMode: typeof data.ingest?.meta?.fetch_mode === "string" ? data.ingest.meta.fetch_mode : undefined,
+          syncMode: typeof data.ingest?.meta?.sync_mode === "string" ? data.ingest.meta.sync_mode : undefined,
+          barsAdded: typeof data.ingest?.meta?.bars_added === "number" ? data.ingest.meta.bars_added : undefined,
+          deltaRequested:
+            typeof data.ingest?.meta?.delta_requested === "number" ? data.ingest.meta.delta_requested : undefined,
+        });
+      } catch (e) {
+        const msg = errMsg(e);
+        setBanner({ type: "error", message: msg });
+        showToast({ type: "error", message: "抓取数据失败，请查看提示" });
+      } finally {
+        setFetching(false);
+      }
+    },
+    [fetching, afterDataLoaded, showToast]
+  );
+
+  const handleFetch = useCallback(() => {
+    void handleFetchWithRange(fetchRange);
+  }, [handleFetchWithRange, fetchRange]);
+
+  const applyFetchRange = useCallback(
+    (next: FetchRange) => {
+      setFetchRange(next);
+      saveFetchRange(next);
+      void handleFetchWithRange(next);
+    },
+    [handleFetchWithRange]
+  );
 
   const handleDemo = useCallback(async () => {
     if (fetching || demoLoading) return;
@@ -1044,7 +1062,11 @@ function App() {
               <div className="date-chip">
                 <span className="date-dot" />
                 <b>{summary.sessions[summary.sessions.length - 1]}</b>
-                <span className="date-range">前 {summary.sessions.length} 个交易日</span>
+                <span className="date-range">
+                  {summary.range_mode === "custom"
+                    ? `自定义区间 · ${summary.sessions.length} 个交易日`
+                    : `前 ${summary.sessions.length} 个交易日`}
+                </span>
                 <span className="date-full" title={`${summary.sessions[0]} → ${summary.sessions[summary.sessions.length - 1]}`}>
                   {dateRange}
                 </span>
@@ -1053,16 +1075,21 @@ function App() {
               <span className="top-bars">{summary.bar_count} 根 5M</span>
             </>
           ) : (
-            <span className="top-empty-hint">等待数据 · 3 个交易日 · 5 分钟</span>
+            <span className="top-empty-hint">等待数据 · {rangeLabel(fetchRange)} · 5 分钟</span>
           )}
         </div>
 
         <div className="topbar-actions">
+          <FetchRangeMenu value={fetchRange} busy={fetching} onApply={applyFetchRange} />
           <button
             className="btn btn-primary"
             onClick={handleFetch}
             disabled={fetching}
-            title="手动刷新：以本地已保存的 5 分钟 K 线为起点，只向 TradingVue（X:GOLD，失败时回退东方财富/CNBC）增量请求尚未抓到的最新 K 线并重新分析；未收盘或处于退避期时不发请求（不自动轮询、不做实时推送）"
+            title={
+              fetchRange.mode === "days"
+                ? `手动刷新：按「${rangeLabel(fetchRange)}」向 TradingVue（X:GOLD，失败时回退东方财富/CNBC）抓取并重新分析；5 天以内优先使用本地增量缓存，未收盘或处于退避期时不发请求（不自动轮询、不做实时推送）`
+                : `手动刷新：按所选北京时间区间 ${rangeLabel(fetchRange)} 抓取并重新分析（不自动轮询、不做实时推送）`
+            }
           >
             <RefreshIcon size={15} className={fetching ? "spin" : ""} />
             {fetching ? "刷新中…" : hasData ? "刷新数据" : "抓取数据"}
@@ -1118,7 +1145,14 @@ function App() {
               </div>
             </div>
           ) : !hasData || !summary ? (
-            <EmptyState fetching={fetching || demoLoading} onFetch={handleFetch} onDemo={handleDemo} />
+            <EmptyState
+              fetching={fetching || demoLoading}
+              fetchLabel={
+                fetchRange.mode === "days" ? `抓取最近 ${fetchRange.days} 个交易日` : `抓取所选时间范围`
+              }
+              onFetch={handleFetch}
+              onDemo={handleDemo}
+            />
           ) : (
             <>
               <div className="chart-header">
@@ -1246,9 +1280,7 @@ function App() {
                   )}
                 </div>
                 <div className="filters-right">
-                  <Toggle active={showEma} label="EMA20" onClick={() => setShowEma((v) => !v)} title="显示/隐藏 EMA20" />
-                  <Toggle active={showSwings} label="摆动点" onClick={() => setShowSwings((v) => !v)} title="显示/隐藏左右各 3 根确认的摆动高低点" />
-                  <Toggle active={showWedges} label="楔形" onClick={() => setShowWedges((v) => !v)} title="显示/隐藏楔形三点连线" />
+                  <LayersMenu value={chartLayers} onChange={setChartLayers} />
                 </div>
               </div>
 
@@ -1263,9 +1295,7 @@ function App() {
                 onUpdateBracket={updateTradeBracket}
                 onCancelOrder={cancelOrder}
                 onModifyOrder={modifyOrder}
-                showEma={showEma}
-                showSwings={showSwings}
-                showWedges={showWedges}
+                layers={chartLayers}
                 compactSession={sessionFilter !== "all"}
                 replayActive={replayActive}
                 viewRequest={viewRequest}
@@ -1309,13 +1339,22 @@ function App() {
 
               <div className="chart-footer">
                 <div className="chart-footer-left">
-                  <span className="legend-item"><i className="legend-dot pending" /> 待审核</span>
-                  <span className="legend-item"><i className="legend-dot confirmed" /> 已确认</span>
-                  <span className="legend-item"><i className="legend-dot rejected" /> 已驳回 / 过期</span>
-                  <span className="legend-item"><i className="legend-line gold" /> EMA20</span>
-                  <span className="legend-item"><i className="legend-line dashed" /> 楔形连接</span>
-                  {trading.fills.length > 0 && (
+                  {chartLayers.annotations && (
+                    <>
+                      <span className="legend-item"><i className="legend-dot pending" /> 待审核</span>
+                      <span className="legend-item"><i className="legend-dot confirmed" /> 已确认</span>
+                      <span className="legend-item"><i className="legend-dot rejected" /> 已驳回 / 过期</span>
+                    </>
+                  )}
+                  {chartLayers.ema && <span className="legend-item"><i className="legend-line gold" /> EMA20</span>}
+                  {chartLayers.wedges && <span className="legend-item"><i className="legend-line dashed" /> 楔形连接</span>}
+                  {chartLayers.sessions && <span className="legend-item"><i className="legend-line sep" /> 交易日分隔</span>}
+                  {chartLayers.levels && <span className="legend-item"><i className="legend-band" /> 选中标注盈亏区间</span>}
+                  {chartLayers.tradeMarks && trading.fills.length > 0 && (
                     <span className="legend-item"><i className="legend-dot trade" /> 模拟成交</span>
+                  )}
+                  {chartLayers.tradeLines && trading.position && (
+                    <span className="legend-item"><i className="legend-line trade" /> 持仓 / 挂单价位</span>
                   )}
                 </div>
                 <div className="chart-footer-right">
@@ -1399,7 +1438,7 @@ function App() {
             "pa_analyzer_v2.0 · 本地运行 · 行情数据与密钥不入 Git"
           )}
         </span>
-        <span className="footer-right">Gold Brooks Workbench v0.9.0</span>
+        <span className="footer-right">Gold Brooks Workbench v0.10.0</span>
       </footer>
 
       <NewAnnotationModal
